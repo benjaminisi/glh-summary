@@ -1,0 +1,110 @@
+name: Test, Build & Deploy GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+      - 'demo*'
+      - 'demo/**'
+  delete:
+  workflow_dispatch:
+
+# Queue deployments sequentially so simultaneous pushes to main and demo* never race on gh-pages
+concurrency:
+  group: gh-pages-deployment
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-deploy:
+    if: >-
+      github.event_name != 'delete' ||
+      (github.event.ref_type == 'branch' && startsWith(github.event.ref, 'demo'))
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source branch
+        if: github.event_name != 'delete'
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        if: github.event_name != 'delete'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        if: github.event_name != 'delete'
+        run: npm ci
+
+      - name: Run automated test suite
+        if: github.event_name != 'delete'
+        run: npm test
+
+      - name: Build static production bundle
+        if: github.event_name != 'delete'
+        run: |
+          npm run build
+          touch dist/.nojekyll
+
+      - name: Prepare existing gh-pages branch
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          REPO_URL="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads "$REPO_URL" gh-pages >/dev/null 2>&1; then
+            git clone --depth 1 --branch gh-pages "$REPO_URL" _gh_pages
+          else
+            mkdir -p _gh_pages
+            git -C _gh_pages init
+            git -C _gh_pages checkout -b gh-pages
+            git -C _gh_pages remote add origin "$REPO_URL"
+          fi
+          touch _gh_pages/.nojekyll
+
+      - name: Publish build to root (main) or isolated preview subpath (demo*)
+        if: github.event_name != 'delete'
+        env:
+          BRANCH_NAME: ${{ github.ref_name }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          if [ "$BRANCH_NAME" = "main" ]; then
+            # Update production root while preserving all ./previews/* folders!
+            rsync -av --delete --exclude='.git' --exclude='previews' --exclude='.nojekyll' ./dist/ _gh_pages/
+            touch _gh_pages/.nojekyll
+            TARGET_URL="https://${REPO_OWNER}.github.io/${REPO_NAME}/"
+            echo "### Deployed Production (`main`)" >> "$GITHUB_STEP_SUMMARY"
+            echo "- **Live URL:** ${TARGET_URL}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            # Sanitize demo* branch name into a clean URL-safe directory slug
+            SLUG=$(echo "$BRANCH_NAME" | sed 's/[^a-zA-Z0-9._-]/-/g')
+            mkdir -p "_gh_pages/previews/${SLUG}"
+            rsync -av --delete ./dist/ "_gh_pages/previews/${SLUG}/"
+            TARGET_URL="https://${REPO_OWNER}.github.io/${REPO_NAME}/previews/${SLUG}/"
+            echo "### Deployed Demo Preview (\`${BRANCH_NAME}\`)" >> "$GITHUB_STEP_SUMMARY"
+            echo "- **Preview URL:** ${TARGET_URL}" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Remove preview folder when a demo* branch is deleted
+        if: github.event_name == 'delete'
+        env:
+          DELETED_BRANCH: ${{ github.event.ref }}
+        run: |
+          SLUG=$(echo "$DELETED_BRANCH" | sed 's/[^a-zA-Z0-9._-]/-/g')
+          rm -rf "_gh_pages/previews/${SLUG}"
+          echo "Cleaned up preview directory previews/${SLUG}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit and push to gh-pages
+        run: |
+          cd _gh_pages
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to publish to gh-pages."
+          else
+            git commit -m "Deploy GitHub Pages (${GITHUB_EVENT_NAME}: ${GITHUB_REF_NAME})"
+            git push origin gh-pages
+          fi
