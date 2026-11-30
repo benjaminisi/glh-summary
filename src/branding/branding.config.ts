@@ -62,6 +62,13 @@ export interface CoachSharingConfig {
   defaultCoachLabel: string;
 }
 
+export interface FeedbackAndSupportConfig {
+  supportEmail: string;
+  mailtoHref: string;
+  developerName: string;
+  developerUrl: string;
+}
+
 export interface BrandingConfig {
   id: string;
   brandName: string;
@@ -91,6 +98,7 @@ export interface BrandingConfig {
     wildRgb: [number, number, number];
   };
   coachSharing: CoachSharingConfig;
+  feedbackAndSupport: FeedbackAndSupportConfig;
 }
 
 export const BRANDING: BrandingConfig = {
@@ -164,5 +172,11 @@ export const BRANDING: BrandingConfig = {
     // Optional: Replace with Google Cloud OAuth 2.0 Web Client ID
     googleOAuthClientId: '',
     defaultCoachLabel: 'Your Health Coach',
+  },
+  feedbackAndSupport: {
+    supportEmail: 'snparrot-support@dbenjamin.com',
+    mailtoHref: 'mailto:snparrot-support@dbenjamin.com?subject=GLHSummary%20feedback%20v0.1',
+    developerName: 'David Benjamin',
+    developerUrl: 'https://www.linkedin.com/in/david-p-benjamin',
   },
 };

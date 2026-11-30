@@ -11,6 +11,7 @@ import {
 import { applyBrandTheme } from './branding/applyBrandTheme';
 import { BRANDING } from './branding/branding.config';
 import { CoachShareDialog } from './components/CoachShareDialog';
+import { FeedbackSupportBlock } from './components/FeedbackSupportBlock';
 import { FileDropHero } from './components/FileDropHero';
 import { FocusControlPanel } from './components/FocusControlPanel';
 import { HeaderBar } from './components/HeaderBar';
@@ -393,20 +394,22 @@ export const App: React.FC = () => {
       </main>
 
       <footer className="site-footer">
-        <div
-          className="container"
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            gap: '1rem',
-            flexWrap: 'wrap',
-          }}
-        >
-          <span>
-            <strong>{BRANDING.brandName}</strong> ({BRANDING.domainName}) —{' '}
-            {BRANDING.footerDisclaimer}
-          </span>
-          <span>100% Client-Side Local Processing</span>
+        <div className="container">
+          <FeedbackSupportBlock />
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              gap: '1rem',
+              flexWrap: 'wrap',
+            }}
+          >
+            <span>
+              <strong>{BRANDING.brandName}</strong> ({BRANDING.domainName}) —{' '}
+              {BRANDING.footerDisclaimer}
+            </span>
+            <span>100% Client-Side Local Processing</span>
+          </div>
         </div>
       </footer>
 

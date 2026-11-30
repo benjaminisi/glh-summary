@@ -1017,6 +1017,7 @@ textarea {
   .summary-toolbar,
   .card-actions-col,
   .star-btn,
+  .feedback-support-block,
   .modal-backdrop {
     display: none !important;
   }
