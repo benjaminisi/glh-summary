@@ -180,7 +180,7 @@ export const FileDropHero: React.FC<FileDropHeroProps> = ({
             </span>
           </div>
           <p style={{ margin: 0, color: 'var(--text-secondary)', fontWeight: 500 }}>
-            Or drag and drop your Genetic Lifehacks &ldquo;All Topics&rdquo; PDF right here
+            Or drag and drop your Genetic Lifehacks Summary or Cheat Sheet PDF right here
           </p>
         </div>
       )}

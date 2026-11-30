@@ -30,6 +30,7 @@ interface HighlightBox {
 }
 
 interface TableColumnCalibration {
+  mergedEffectAndFreq: boolean;
   geneMaxX: number;
   rsIdMinX: number;
   rsIdMaxX: number;
@@ -43,6 +44,7 @@ interface TableColumnCalibration {
 }
 
 const DEFAULT_COLUMNS: TableColumnCalibration = {
+  mergedEffectAndFreq: false,
   geneMaxX: 90,
   rsIdMinX: 85,
   rsIdMaxX: 152,
@@ -78,12 +80,13 @@ export function classifyHighlightRgb(
   bRaw: number
 ): Exclude<HighlightColorKind, 'NONE'> | null {
   // Normalize to 0..255 if supplied as 0..1 floats
-  const scale = rRaw <= 1 && gRaw <= 1 && bRaw <= 1 && (rRaw > 0 || gRaw > 0 || bRaw > 0) ? 255 : 1;
+  const scale =
+    rRaw <= 1 && gRaw <= 1 && bRaw <= 1 && (rRaw > 0 || gRaw > 0 || bRaw > 0) ? 255 : 1;
   const r = rRaw * scale;
   const g = gRaw * scale;
   const b = bRaw * scale;
 
-  // Orange homozygous risk pill (sample: 246, 183, 124)
+  // Orange homozygous risk pill (samples: 246, 183, 124)
   if (
     r >= 210 &&
     g >= 135 &&
@@ -96,13 +99,15 @@ export function classifyHighlightRgb(
     return 'ORANGE';
   }
 
-  // Yellow heterozygous risk pill (sample: 255, 242, 208)
+  // Yellow heterozygous risk pill (samples: 255, 242, 208)
+  // Note: Cheat Sheet row background cells use pale cream (255, 254, 233 -> r-b = 22),
+  // so requiring b <= 226 and r - b >= 28 cleanly distinguishes genotype pills from row backgrounds!
   if (
     r >= 235 &&
     g >= 220 &&
     b >= 140 &&
-    b <= 232 &&
-    r - b >= 20 &&
+    b <= 226 &&
+    r - b >= 28 &&
     r - g < 35
   ) {
     return 'YELLOW';
@@ -152,15 +157,12 @@ export function countEffectAlleleCopies(
   return null;
 }
 
-function computeFastFingerprint(fileName: string, data: Uint8Array): string {
+function computeFastFingerprint(data: Uint8Array): string {
   let hash = 2166136261;
   const mix = (byte: number) => {
     hash ^= byte;
     hash = Math.imul(hash, 16777619) >>> 0;
   };
-  for (let i = 0; i < fileName.length; i++) {
-    mix(fileName.charCodeAt(i) & 0xff);
-  }
   const len = data.byteLength;
   mix(len & 0xff);
   mix((len >>> 8) & 0xff);
@@ -214,7 +216,6 @@ function extractHighlightBoxes(
     } else if (fn === OPS.setFillGray || fn === OPS.setFillCMYKColor) {
       fillRgb = null;
     } else if (fn === OPS.constructPath && Array.isArray(args)) {
-      // pdf.js provides minMax [minX, maxX, minY, maxY] in args[2], or rectangle coords in args[1]
       const minMax = args[2] as ArrayLike<number> | undefined;
       if (minMax && minMax.length >= 4) {
         pendingBounds = [
@@ -258,8 +259,9 @@ function extractHighlightBoxes(
           const width = maxX - minX;
           const height = maxYPdf - minYPdf;
 
-          // Genotype highlight pills are compact rounded boxes (~18-35pt wide, ~12-22pt tall)
-          if (width >= 10 && width <= 75 && height >= 7 && height <= 34) {
+          // Genotype highlight pills across all 3 formats are compact (~18-26pt wide, ~12-16pt tall).
+          // Filtering to 11..52pt wide excludes wide table cell backgrounds (65-87pt) and callout badges (117pt).
+          if (width >= 11 && width <= 52 && height >= 7 && height <= 28) {
             boxes.push({
               kind,
               x0: minX,
@@ -279,13 +281,19 @@ function extractHighlightBoxes(
   return boxes;
 }
 
-function isPrintMarginNoise(text: string, yViewport: number, pageHeight: number): boolean {
+function isPrintMarginNoise(
+  text: string,
+  yViewport: number,
+  pageHeight: number,
+  fontSize: number
+): boolean {
   const t = text.trim();
   if (!t) return true;
   if (yViewport < 27 || yViewport > pageHeight - 28) {
     if (
+      fontSize <= 8.6 ||
       t.includes('geneticlifehacks.com') ||
-      t === 'Genotype Summary Report: All Topics' ||
+      /Genotype Summary Report|Cheat Sheet|All Summary Reports/i.test(t) ||
       /^\d+\s*\/\s*\d+$/.test(t) ||
       /^\d{1,2}\/\d{1,2}\/\d{2,4},\s*\d{1,2}:\d{2}\s*(AM|PM)?$/i.test(t)
     ) {
@@ -332,7 +340,7 @@ function buildLinesAndTokens(
     const yTopViewport = yBaselineViewport - fontSize * 0.85;
     const yCenterViewport = yBaselineViewport - fontSize * 0.35;
 
-    if (isPrintMarginNoise(rawStr, yCenterViewport, pageHeight)) {
+    if (isPrintMarginNoise(rawStr, yCenterViewport, pageHeight, fontSize)) {
       continue;
     }
 
@@ -356,18 +364,22 @@ function buildLinesAndTokens(
     return a.x0 - b.x0;
   });
 
-  // Group into horizontal lines for heading/metadata detection
+  // Group into horizontal lines when horizontally adjacent (gap <= 12pt).
+  // Normal word spacing is ~2-6pt; keeping gap <= 12pt prevents adjacent table columns
+  // (like "Effect Allele" at x=267..324 and "What it means..." at x=342.9, gap=18.9pt)
+  // or far-right badges ("You carry 4 of 5", "Back to contents") from merging!
   const lines: AssembledLine[] = [];
   for (const seg of rawSegments) {
     const last = lines[lines.length - 1];
+    const gap = last ? seg.x0 - last.x1 : Infinity;
     if (
       last &&
       Math.abs(seg.yCenterViewport - last.yCenterViewport) <= 2.8 &&
-      Math.abs(seg.fontSize - last.fontSize) <= 2.5
+      Math.abs(seg.fontSize - last.fontSize) <= 2.5 &&
+      gap <= 12
     ) {
-      const gap = seg.x0 - last.x1;
       const joiner = gap > 1.5 && !last.text.endsWith(' ') && !seg.text.startsWith(' ') ? ' ' : '';
-      last.text = `${last.text}${joiner}${seg.text}`;
+      last.text = `${last.text}${joiner}${seg.text}`.trim();
       last.x0 = Math.min(last.x0, seg.x0);
       last.x1 = Math.max(last.x1, seg.x1);
     } else {
@@ -383,11 +395,11 @@ function buildLinesAndTokens(
     }
   }
 
-  // Split multi-word segments in the left columns (x0 < 305) into individual word tokens
-  // so merged runs like "SLC23A2 rs6133175" cleanly separate into Gene and RS ID tokens!
+  // Split multi-word segments in the left/middle columns (x0 < 340) into individual word tokens
+  // so merged runs like "SLC23A2 rs6133175" or "· 21%" cleanly separate into individual tokens.
   const tokens: PageToken[] = [];
   for (const seg of rawSegments) {
-    if (seg.x0 < 305 && /\s/.test(seg.text.trim())) {
+    if (seg.x0 < 340 && /\s/.test(seg.text.trim())) {
       const str = seg.text;
       const totalLen = Math.max(1, str.length);
       const segW = seg.x1 - seg.x0;
@@ -424,28 +436,66 @@ function buildLinesAndTokens(
   return { lines, tokens };
 }
 
+function isTableHeaderLine(text: string): boolean {
+  return (
+    /Notes\s+About\s+Effect\s+Allele/i.test(text) ||
+    /What\s+it\s+means\s+for\s+your\s+result/i.test(text)
+  );
+}
+
 function calibrateColumnsFromHeader(
   tokens: PageToken[],
+  lines: AssembledLine[],
   headerYCenter: number,
   fallback: TableColumnCalibration
 ): TableColumnCalibration {
-  const band = tokens.filter((t) => Math.abs(t.yCenterViewport - headerYCenter) <= 18);
+  const band = tokens.filter((t) => Math.abs(t.yCenterViewport - headerYCenter) <= 20);
+  const bandLines = lines.filter((l) => Math.abs(l.yCenterViewport - headerYCenter) <= 20);
+
   const geneTok = band.find((t) => /^Gene$/i.test(t.text));
   const rsTok = band.find((t) => /^RS$/i.test(t.text) || /^RS\s*ID$/i.test(t.text));
   const genoTok = band.find((t) => /^Genotype$/i.test(t.text));
-  const freqTok = band.find((t) => /^Frequency$/i.test(t.text));
-  const notesTok = band.find(
-    (t) => /^Notes/i.test(t.text) && t.x0 > 260
-  );
-
-  // Effect Allele header has "Allele" around x ~205..240 (distinct from Effect Allele Frequency at x ~250..300)
-  const effectAlleleTok = band.find(
-    (t) => /^Allele$/i.test(t.text) && t.xc > 195 && t.xc < 252
-  );
 
   if (!geneTok || !genoTok) {
     return fallback;
   }
+
+  // Detect 5-column Cheat Sheet layout ("Effect Allele (Freq %)" + "What it means for your result")
+  // vs 6-column All-Topics layout ("Effect Allele" + "Effect Allele Frequency" + "Notes About Effect Allele")
+  const isMergedFiveCol =
+    bandLines.some((l) => /What\s+it\s+means\s+for\s+your\s+result/i.test(l.text)) ||
+    band.some((t) => /^\(?Freq/i.test(t.text));
+
+  if (isMergedFiveCol) {
+    const whatLine = bandLines.find(
+      (l) => /What\s+it\s+means\s+for\s+your\s+result/i.test(l.text) && l.x0 > 315
+    );
+    const rsLeft = rsTok ? rsTok.x0 : 104;
+    const genoLeft = genoTok.x0;
+    const genoRight = genoTok.x1;
+    const notesLeft = whatLine ? whatLine.x0 : 342;
+
+    return {
+      mergedEffectAndFreq: true,
+      geneMaxX: Math.max(92, rsLeft - 5),
+      rsIdMinX: rsLeft - 8,
+      rsIdMaxX: (rsLeft + 48 + genoLeft) / 2,
+      genoMinX: genoLeft - 14,
+      genoMaxX: genoRight + 14,
+      effectMinX: genoRight + 14,
+      effectMaxX: notesLeft - 5,
+      freqMinX: genoRight + 14,
+      freqMaxX: notesLeft - 5,
+      notesMinX: notesLeft - 6,
+    };
+  }
+
+  // 6-column All-Topics layout
+  const freqTok = band.find((t) => /^Frequency$/i.test(t.text));
+  const notesTok = band.find((t) => /^Notes/i.test(t.text) && t.x0 > 260);
+  const effectAlleleTok = band.find(
+    (t) => /^Allele$/i.test(t.text) && t.xc > 195 && t.xc < 252
+  );
 
   const rsCenter = rsTok ? rsTok.xc + 5 : 116;
   const genoCenter = genoTok.xc;
@@ -459,6 +509,7 @@ function calibrateColumnsFromHeader(
   const effToFreqMid = (effectCenter + freqCenter) / 2;
 
   return {
+    mergedEffectAndFreq: false,
     geneMaxX: Math.max(84, Math.min(98, geneToRsMid + 4)),
     rsIdMinX: Math.max(80, geneToRsMid - 6),
     rsIdMaxX: Math.max(145, rsToGenoMid),
@@ -473,12 +524,113 @@ function calibrateColumnsFromHeader(
 }
 
 function isSnpIdToken(text: string): boolean {
-  // Matches standard dbSNP rs IDs (rs1801133), 23andMe internal IDs (i5007876),
-  // or rare variant identifiers containing 4+ digits in the RS ID column.
   return /^(rs\d+|i\d{4,}|chr\w+:\d+)$/i.test(text.trim());
 }
 
+function parseMergedEffectAndFreq(tokens: PageToken[]): {
+  effectAllele: string;
+  effectAlleleFrequency: string;
+} {
+  if (tokens.length === 0) {
+    return { effectAllele: '', effectAlleleFrequency: '' };
+  }
+  const combined = tokens
+    .sort((a, b) => a.x0 - b.x0)
+    .map((t) => t.text)
+    .join(' ')
+    .trim();
+
+  // Typical format in Cheat Sheet / Expanded Cheat Sheet: "T · 21%" or "D · 0.00%"
+  const dotParts = combined.split(/[·•]/).map((s) => s.trim()).filter(Boolean);
+  if (dotParts.length >= 2) {
+    return {
+      effectAllele: dotParts[0],
+      effectAlleleFrequency: dotParts.slice(1).join(' '),
+    };
+  }
+
+  const spaceParts = combined.split(/\s+/).filter(Boolean);
+  if (spaceParts.length >= 2 && /^[ACGTDI]+$/i.test(spaceParts[0])) {
+    return {
+      effectAllele: spaceParts[0],
+      effectAlleleFrequency: spaceParts.slice(1).join(' ').replace(/^[·•]\s*/, ''),
+    };
+  }
+
+  if (/^[ACGTDI]+$/i.test(combined)) {
+    return { effectAllele: combined, effectAlleleFrequency: '' };
+  }
+
+  return { effectAllele: '', effectAlleleFrequency: combined.replace(/^[·•]\s*/, '') };
+}
+
+function cleanArticleTitle(rawLineText: string): string {
+  return rawLineText
+    .replace(/^Article:\s*/i, '')
+    .replace(/\s+You\s+carry\s+\d+\s+of\s+\d+\s*$/i, '')
+    .trim();
+}
+
+/**
+ * Detects Broad Topic headers across all 3 Genetic Lifehacks PDF formats purely from content structure:
+ * - Format A: "Topic: Nutrients – Vitamins and Minerals"
+ * - Format B: "<Category> Summary Report" (e.g., "Vitamins Summary Report", excluding "Topic Summary Report")
+ * - Format C: Large section title (fontSize >= 14, x0 < 50) paired with "Back to contents" or matching a TOC topic
+ */
+function detectTopicHeading(
+  line: AssembledLine,
+  allPageLines: AssembledLine[],
+  knownTocTopicsLower: Set<string>,
+  isTocPage: boolean
+): string | null {
+  if (isTocPage) return null;
+  const txt = line.text.trim();
+
+  // Format A explicit "Topic: ..." banner
+  const explicitMatch = txt.match(/^Topic:\s*(.+)$/i);
+  if (explicitMatch && explicitMatch[1].trim()) {
+    return explicitMatch[1].trim();
+  }
+
+  // Format B "<Category> Summary Report" sub-report header at left margin
+  if (line.x0 < 50 && line.fontSize >= 9 && line.fontSize <= 14.5) {
+    const subReportMatch = txt.match(/^(.+?)\s+Summary\s+Report$/i);
+    if (subReportMatch) {
+      const prefix = subReportMatch[1].trim();
+      if (
+        prefix &&
+        !/^(Topic|Genotype|Cheat\s+Sheet|This\s+Cheat\s+Sheet|All)$/i.test(prefix)
+      ) {
+        return prefix;
+      }
+    }
+  }
+
+  // Format C large Topic section heading ("Heart Health", "Vitamins and Nutrients", etc.)
+  if (
+    line.x0 < 50 &&
+    line.fontSize >= 14 &&
+    !/^(Cheat\s+Sheet|Contents|Genetic\s+Lifehacks|Summary\s+Report)/i.test(txt) &&
+    !/^Article:/i.test(txt)
+  ) {
+    const hasBackToContents = allPageLines.some(
+      (other) =>
+        other !== line &&
+        /Back\s+to\s+contents/i.test(other.text) &&
+        Math.abs(other.yCenterViewport - line.yCenterViewport) <= 10
+    );
+    if (hasBackToContents || knownTocTopicsLower.has(txt.toLowerCase())) {
+      return txt.replace(/\s*Back\s+to\s+contents\s*$/i, '').trim();
+    }
+  }
+
+  return null;
+}
+
 export interface ParsePdfOptions {
+  /**
+   * Used strictly as a display label on ParsedReport; NEVER used to detect or branch on PDF format.
+   */
   fileName?: string;
   onProgress?: (currentPage: number, totalPages: number) => void;
 }
@@ -487,7 +639,7 @@ export async function parseGeneticReportPdf(
   pdfBytes: Uint8Array,
   options: ParsePdfOptions = {}
 ): Promise<ParsedReport> {
-  const fileName = options.fileName ?? 'Genotype-Summary-Report.pdf';
+  const displayFileName = options.fileName ?? 'Genotype-Summary-Report.pdf';
   const pdfjs = getPdfJs();
   const doc = await openPdfDocument(pdfBytes);
   const totalPages = doc.numPages;
@@ -498,11 +650,15 @@ export async function parseGeneticReportPdf(
 
   const topics: TopicRollup[] = [];
   const articles: ArticleSection[] = [];
+  const knownTocTopicsLower = new Set<string>();
 
   let currentTopic: TopicRollup | null = null;
   let currentArticle: ArticleSection | null = null;
   let activeColumns: TableColumnCalibration = { ...DEFAULT_COLUMNS };
   let seenFirstTopic = false;
+  // Guards against stray rs... tokens in intro callouts ("Your flagged variants") or OVERVIEW prose:
+  // SNP rows are only collected after a table column header is active for the current Article!
+  let tableReadyForRows = false;
 
   const ensureFallbackTopic = (pageNumber: number, pageHeight: number): TopicRollup => {
     if (!currentTopic) {
@@ -539,24 +695,6 @@ export async function parseGeneticReportPdf(
       page.getAnnotations().catch(() => []),
     ]);
 
-    // Extract date stamp on page 1 if present in top margin before filtering
-    if (pageNo === 1) {
-      for (const raw of textContent.items as Array<{ str?: string }>) {
-        const s = raw.str?.trim() ?? '';
-        if (!reportDateLabel && /^\d{1,2}\/\d{1,2}\/\d{2,4},\s*\d{1,2}:\d{2}/.test(s)) {
-          reportDateLabel = s;
-        }
-      }
-    }
-
-    const highlightBoxes = extractHighlightBoxes(
-      opList.fnArray,
-      opList.argsArray as unknown[][],
-      pageHeight,
-      pdfjs.OPS as unknown as Record<string, number>
-    );
-    totalHighlightPillsDetected += highlightBoxes.length;
-
     const { lines, tokens } = buildLinesAndTokens(
       textContent.items as Array<{
         str?: string;
@@ -567,28 +705,70 @@ export async function parseGeneticReportPdf(
       pageHeight
     );
 
-    const hasOverviewGuideBanner = lines.some((l) =>
-      /Summary Report Overview and Guide|What does\s*this\s*report\s*show\?/i.test(l.text)
-    );
-
-    // Extract "Created for: ..." metadata on early pages
-    if (pageNo <= 2 && !clientLabel) {
+    // Extract "Created for: ..." or "Report generated ..." metadata on early pages
+    if (pageNo <= 2) {
       for (const l of lines) {
-        const m = l.text.match(/Created\s+for:\s*(.+)$/i);
-        if (m && m[1].trim()) {
-          clientLabel = m[1].trim();
-          break;
+        if (!clientLabel) {
+          const cm = l.text.match(/^Created\s+for:\s*(.+)$/i);
+          if (cm && cm[1].trim()) {
+            clientLabel = cm[1].trim();
+          }
+        }
+        if (!reportDateLabel) {
+          const dm = l.text.match(/^Report\s+generated\s+(.+)$/i);
+          if (dm && dm[1].trim()) {
+            reportDateLabel = dm[1].trim();
+          }
+        }
+      }
+      if (pageNo === 1 && !reportDateLabel) {
+        for (const raw of textContent.items as Array<{ str?: string }>) {
+          const s = raw.str?.trim() ?? '';
+          if (/^\d{1,2}\/\d{1,2}\/\d{2,4},\s*\d{1,2}:\d{2}/.test(s)) {
+            reportDateLabel = s;
+            break;
+          }
         }
       }
     }
 
-    // Build ordered vertical structural events on this page:
-    // - TOPIC heading
-    // - ARTICLE heading
-    // - TABLE_HEADER ("Notes About Effect Allele" / "Your Genotype")
-    // - SNP_ROW (anchored by RS ID token in RS ID column)
+    // Detect Table of Contents page in Expanded Cheat Sheet (e.g., "Contents" + "(34 articles)")
+    const hasContentsHeading = lines.some(
+      (l) => /^Contents$/i.test(l.text) && l.fontSize >= 13
+    );
+    const tocArticleCountLines = lines.filter((l) => /^\(\d+\s+articles?\)/i.test(l.text));
+    const isTocPage = hasContentsHeading && tocArticleCountLines.length >= 2;
+
+    if (isTocPage) {
+      for (const l of lines) {
+        // Match numbered TOC entries like "1. Heart Health" or "Heart Health" next to "(34 articles)"
+        const m = l.text.match(/^(?:\d+\.\s*)?([A-Za-z][^()]+?)(?:\s*\(\d+\s+articles?\).*)?$/);
+        if (
+          m &&
+          l.fontSize >= 10.5 &&
+          l.fontSize <= 12.5 &&
+          tocArticleCountLines.some((c) => Math.abs(c.yCenterViewport - l.yCenterViewport) <= 4)
+        ) {
+          knownTocTopicsLower.add(m[1].trim().toLowerCase());
+        }
+      }
+      // TOC pages have no SNP data tables (and may have legend colour swatches we shouldn't count)
+      continue;
+    }
+
+    const highlightBoxes = extractHighlightBoxes(
+      opList.fnArray,
+      opList.argsArray as unknown[][],
+      pageHeight,
+      pdfjs.OPS as unknown as Record<string, number>
+    );
+
+    const hasOverviewGuideBanner = lines.some((l) =>
+      /Summary Report Overview and Guide|What does\s*this\s*report\s*show\?/i.test(l.text)
+    );
+
     type PageEvent =
-      | { kind: 'TOPIC'; y: number; line: AssembledLine }
+      | { kind: 'TOPIC'; y: number; line: AssembledLine; topicTitle: string }
       | { kind: 'ARTICLE'; y: number; line: AssembledLine }
       | { kind: 'TABLE_HEADER'; y: number; line: AssembledLine }
       | { kind: 'SNP_ROW'; y: number; rsToken: PageToken };
@@ -596,11 +776,17 @@ export async function parseGeneticReportPdf(
     const events: PageEvent[] = [];
 
     for (const l of lines) {
-      if (/^Topic:\s*(.+)/i.test(l.text)) {
-        events.push({ kind: 'TOPIC', y: l.yCenterViewport, line: l });
+      const detectedTopic = detectTopicHeading(l, lines, knownTocTopicsLower, isTocPage);
+      if (detectedTopic) {
+        events.push({
+          kind: 'TOPIC',
+          y: l.yCenterViewport,
+          line: l,
+          topicTitle: detectedTopic,
+        });
       } else if (/^Article:\s*(.+)/i.test(l.text)) {
         events.push({ kind: 'ARTICLE', y: l.yCenterViewport, line: l });
-      } else if (/Notes\s+About\s+Effect\s+Allele/i.test(l.text)) {
+      } else if (isTableHeaderLine(l.text)) {
         events.push({ kind: 'TABLE_HEADER', y: l.yCenterViewport, line: l });
       }
     }
@@ -609,13 +795,13 @@ export async function parseGeneticReportPdf(
     const headerCalibrationStops: Array<{ y: number; cols: TableColumnCalibration }> = [];
     for (const ev of events) {
       if (ev.kind === 'TABLE_HEADER') {
-        activeColumns = calibrateColumnsFromHeader(tokens, ev.y, activeColumns);
+        activeColumns = calibrateColumnsFromHeader(tokens, lines, ev.y, activeColumns);
         headerCalibrationStops.push({ y: ev.y, cols: { ...activeColumns } });
       }
     }
 
     const colsAtY = (y: number): TableColumnCalibration => {
-      let chosen = headerCalibrationStops.length > 0 ? headerCalibrationStops[0].cols : activeColumns;
+      let chosen = activeColumns;
       for (const stop of headerCalibrationStops) {
         if (stop.y <= y + 5) {
           chosen = stop.cols;
@@ -637,7 +823,7 @@ export async function parseGeneticReportPdf(
 
     events.sort((a, b) => a.y - b.y);
 
-    // Precompute link annotations in viewport coordinates for matching Article URLs
+    // Precompute external URI link annotations in viewport coordinates for matching Article URLs
     const linkAnnots = (annotations as Array<{ url?: string; rect?: number[] }>)
       .filter((a) => typeof a.url === 'string' && Array.isArray(a.rect) && a.rect.length >= 4)
       .map((a) => {
@@ -651,18 +837,18 @@ export async function parseGeneticReportPdf(
         };
       });
 
-    // Walk events sequentially; for contiguous SNP_ROW runs inside a table block, compute exact vertical row bands
     let idx = 0;
     while (idx < events.length) {
       const ev = events[idx];
 
       if (ev.kind === 'TOPIC') {
         seenFirstTopic = true;
-        const cleanTitle = ev.line.text.replace(/^Topic:\s*/i, '').trim();
+        tableReadyForRows = false;
+        currentArticle = null;
         currentTopic = {
           id: `topic-${topics.length + 1}`,
           orderIndex: topics.length,
-          title: cleanTitle || ev.line.text,
+          title: ev.topicTitle,
           rawHeading: ev.line.text,
           startPage: pageNo,
           endPage: pageNo,
@@ -688,11 +874,16 @@ export async function parseGeneticReportPdf(
       if (ev.kind === 'ARTICLE') {
         const topic = ensureFallbackTopic(pageNo, pageHeight);
         topic.endPage = Math.max(topic.endPage, pageNo);
-        const cleanTitle = ev.line.text.replace(/^Article:\s*/i, '').trim();
+        const cleanTitle = cleanArticleTitle(ev.line.text);
         const matchingAnnot = linkAnnots.find(
-          (a) => ev.line.yCenterViewport >= a.y0Viewport - 6 && ev.line.yCenterViewport <= a.y1Viewport + 6
+          (a) =>
+            ev.line.yCenterViewport >= a.y0Viewport - 6 &&
+            ev.line.yCenterViewport <= a.y1Viewport + 6 &&
+            a.url !== 'https://www.geneticlifehacks.com/'
         );
 
+        // Require the Article's table header before accepting SNP rows (skips OVERVIEW/LIFEHACKS prose)
+        tableReadyForRows = false;
         currentArticle = {
           id: `article-${articles.length + 1}`,
           orderIndex: articles.length,
@@ -717,12 +908,19 @@ export async function parseGeneticReportPdf(
       }
 
       if (ev.kind === 'TABLE_HEADER') {
+        tableReadyForRows = true;
         idx++;
         continue;
       }
 
       if (ev.kind === 'SNP_ROW') {
-        // Collect consecutive SNP_ROW events belonging to this uninterrupted table block on this page
+        // Ignore stray rs... mentions (e.g., "Your flagged variants: PNPO · rs17679445 · AG" or OVERVIEW prose)
+        // when no table column header is active yet!
+        if (!tableReadyForRows) {
+          idx++;
+          continue;
+        }
+
         const prevEventY = idx > 0 ? events[idx - 1].y : 28;
         const prevWasHeader = idx > 0 && events[idx - 1].kind === 'TABLE_HEADER';
         const blockTopBound = prevWasHeader ? prevEventY + 14 : Math.max(28, prevEventY + 8);
@@ -730,7 +928,6 @@ export async function parseGeneticReportPdf(
         const rowGroup: Array<{ y: number; rsToken: PageToken }> = [];
         while (idx < events.length && events[idx].kind === 'SNP_ROW') {
           const rEv = events[idx] as { kind: 'SNP_ROW'; y: number; rsToken: PageToken };
-          // Deduplicate if pdf text had duplicate overlapping rsId glyphs on identical Y
           if (
             rowGroup.length > 0 &&
             Math.abs(rowGroup[rowGroup.length - 1].y - rEv.y) < 3 &&
@@ -745,7 +942,6 @@ export async function parseGeneticReportPdf(
 
         const nextStructuralY = idx < events.length ? events[idx].y - 10 : pageHeight - 28;
 
-        // Ensure an active Article exists (handles cropped excerpts starting mid-table)
         if (!currentArticle) {
           const topic = ensureFallbackTopic(pageNo, pageHeight);
           currentArticle = {
@@ -777,13 +973,17 @@ export async function parseGeneticReportPdf(
           const { y: rowY, rsToken } = rowGroup[rIdx];
           const cols = colsAtY(rowY);
 
-          const bandTop =
-            rIdx === 0
+          const bandTop = cols.mergedEffectAndFreq
+            ? Math.max(blockTopBound, rowY - 9)
+            : rIdx === 0
               ? Math.max(blockTopBound, rowY - 18)
               : (rowGroup[rIdx - 1].y + rowY) / 2;
-          const bandBottom =
-            rIdx === rowGroup.length - 1
-              ? Math.min(nextStructuralY, rowY + 32)
+          const bandBottom = cols.mergedEffectAndFreq
+            ? rIdx === rowGroup.length - 1
+              ? Math.min(nextStructuralY, rowY + 90)
+              : rowGroup[rIdx + 1].y - 9
+            : rIdx === rowGroup.length - 1
+              ? Math.min(nextStructuralY, rowY + 42)
               : (rowY + rowGroup[rIdx + 1].y) / 2;
 
           const rowTokens = tokens.filter(
@@ -803,18 +1003,36 @@ export async function parseGeneticReportPdf(
               t.xc <= cols.genoMaxX &&
               Math.abs(t.yCenterViewport - rowY) <= 8
           );
-          const effCandidates = rowTokens.filter(
-            (t) =>
-              t.xc > cols.effectMinX &&
-              t.xc <= cols.effectMaxX &&
-              Math.abs(t.yCenterViewport - rowY) <= 8
-          );
-          const freqCandidates = rowTokens.filter(
-            (t) =>
-              t.xc > cols.freqMinX &&
-              t.xc < cols.freqMaxX &&
-              Math.abs(t.yCenterViewport - rowY) <= 8
-          );
+
+          let effectAllele = '';
+          let effectAlleleFrequency = '';
+
+          if (cols.mergedEffectAndFreq) {
+            const mergedCands = rowTokens.filter(
+              (t) =>
+                t.xc > cols.effectMinX &&
+                t.xc <= cols.effectMaxX &&
+                Math.abs(t.yCenterViewport - rowY) <= 8
+            );
+            const parsedMerged = parseMergedEffectAndFreq(mergedCands);
+            effectAllele = parsedMerged.effectAllele;
+            effectAlleleFrequency = parsedMerged.effectAlleleFrequency;
+          } else {
+            const effCandidates = rowTokens.filter(
+              (t) =>
+                t.xc > cols.effectMinX &&
+                t.xc <= cols.effectMaxX &&
+                Math.abs(t.yCenterViewport - rowY) <= 8
+            );
+            const freqCandidates = rowTokens.filter(
+              (t) =>
+                t.xc > cols.freqMinX &&
+                t.xc < cols.freqMaxX &&
+                Math.abs(t.yCenterViewport - rowY) <= 8
+            );
+            effectAllele = effCandidates.map((t) => t.text).join('').trim();
+            effectAlleleFrequency = freqCandidates.map((t) => t.text).join('').trim();
+          }
 
           const noteLines = lines
             .filter(
@@ -822,26 +1040,32 @@ export async function parseGeneticReportPdf(
                 l.x0 >= cols.notesMinX - 8 &&
                 l.yCenterViewport >= bandTop &&
                 l.yCenterViewport < bandBottom &&
-                !/Notes\s+About\s+Effect\s+Allele/i.test(l.text)
+                !isTableHeaderLine(l.text)
             )
             .map((l) => l.text.trim());
 
           const yourGenotype = genoCandidates.map((t) => t.text).join('').trim() || '--';
-          const effectAllele = effCandidates.map((t) => t.text).join('').trim();
-          const effectAlleleFrequency = freqCandidates.map((t) => t.text).join('').trim();
 
-          // Match highlight pill overlapping this row's Y center and Genotype column X range
-          const matchedPill = highlightBoxes.find(
+          // Pick the last-painted (topmost/innermost) pill overlapping this row's Genotype cell
+          const overlappingPills = highlightBoxes.filter(
             (b) =>
               rowY >= b.y0Viewport - 3 &&
               rowY <= b.y1Viewport + 3 &&
               b.x1 >= cols.genoMinX - 10 &&
               b.x0 <= cols.genoMaxX + 10
           );
+          const matchedPill =
+            overlappingPills.length > 0
+              ? overlappingPills[overlappingPills.length - 1]
+              : undefined;
+
+          if (matchedPill) {
+            totalHighlightPillsDetected++;
+          }
+
           const highlightColor: HighlightColorKind = matchedPill ? matchedPill.kind : 'NONE';
           const alleleMatchCount = countEffectAlleleCopies(yourGenotype, effectAllele);
 
-          // Temporary status assuming color ground truth; finalized once all pages are scanned
           const row: SnpRow = {
             id: `${currentArticle.id}-row-${currentArticle.rows.length + 1}`,
             pageNumber: pageNo,
@@ -867,7 +1091,7 @@ export async function parseGeneticReportPdf(
     }
   }
 
-  // Determine whether the PDF included background highlight graphics
+  // Determine whether the PDF included background highlight graphics on matched rows
   const allRows = articles.flatMap((a) => a.rows);
   const anyAlleleMatchesExist = allRows.some(
     (r) => r.alleleMatchCount !== null && r.alleleMatchCount > 0
@@ -882,7 +1106,6 @@ export async function parseGeneticReportPdf(
     );
   }
 
-  // Finalize every row's ZygosityStatus and compute section/topic/overall counts
   for (const row of allRows) {
     if (isUncalledGenotype(row.yourGenotype)) {
       row.status = 'UNCALLED';
@@ -897,7 +1120,6 @@ export async function parseGeneticReportPdf(
         row.status = 'WILD';
       }
     } else {
-      // Text fallback when background colors were omitted during print
       if (row.alleleMatchCount === 2) {
         row.status = 'HOMOZYGOUS_RISK';
       } else if (row.alleleMatchCount === 1) {
@@ -908,7 +1130,6 @@ export async function parseGeneticReportPdf(
     }
   }
 
-  // Filter out any empty placeholder articles/topics if a heading had 0 rows
   const nonEmptyArticles = articles.filter((a) => a.rows.length > 0);
   nonEmptyArticles.forEach((a, i) => {
     a.orderIndex = i;
@@ -934,9 +1155,9 @@ export async function parseGeneticReportPdf(
   await doc.destroy();
 
   return {
-    fileName,
+    fileName: displayFileName,
     fileByteLength: pdfBytes.byteLength,
-    reportFingerprint: computeFastFingerprint(fileName, pdfBytes),
+    reportFingerprint: computeFastFingerprint(pdfBytes),
     clientLabel,
     reportDateLabel,
     totalPages,
