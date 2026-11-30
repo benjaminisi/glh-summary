@@ -12,7 +12,7 @@ const IDB_SESSION_REPORT_KEY = 'glh_active_parsed_report_v1';
 const IDB_SESSION_HANDLE_KEY = 'glh_active_file_handle_v1';
 const IDB_STARRED_PREFIX = 'glh_starred_v1_';
 
-const LS_PREFS_KEY = 'glh_ui_prefs_v1';
+const LS_PREFS_KEY = 'glh_ui_prefs_v2';
 const LS_COACH_OVERRIDE_KEY = 'glh_coach_config_override_v1';
 
 export interface StoredUiPreferences {

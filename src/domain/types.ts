@@ -89,15 +89,15 @@ export type SummaryViewMode = 'articles' | 'topics';
 
 export interface ScoringControls {
   /**
-   * 0 = Pure Homozygous Ratio (default), 1 = Pure Normalized Homozygous Count
+   * 0 = Pure Homozygous Ratio, 0.5 = 50/50 Ratio & Count (default), 1 = Pure Normalized Count
    */
   homoContinuum: number;
   /**
-   * 0 = Ignore Heterozygous SNPs (default), 0.5 = 1-vs-2 allele dosage, 1 = Equal to Homozygous
+   * 0 = Ignore Heterozygous SNPs, 0.3 = Default weight (30%), 0.5 = 1-vs-2 allele dosage, 1 = Equal to Homozygous
    */
   hetWeight: number;
   /**
-   * 0 = Pure Heterozygous Ratio (default), 1 = Pure Normalized Heterozygous Count
+   * 0 = Pure Heterozygous Ratio, 0.5 = 50/50 Ratio & Count (default), 1 = Pure Normalized Count
    */
   hetContinuum: number;
   /**
@@ -112,9 +112,9 @@ export interface ScoringControls {
 }
 
 export const DEFAULT_SCORING_CONTROLS: ScoringControls = {
-  homoContinuum: 0,
-  hetWeight: 0,
-  hetContinuum: 0,
+  homoContinuum: 0.5,
+  hetWeight: 0.3,
+  hetContinuum: 0.5,
   includeUncalledInDenominator: false,
   minMeasuredSnps: 1,
 };

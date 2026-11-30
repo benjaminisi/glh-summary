@@ -12,8 +12,8 @@ A **100% client-side, privacy-first static web application** that turns multi-pa
   - Accessible patterned stacked bars (stripes + dots + high-contrast text labels — never relying on color alone) for **Homozygous (2 Risk Alleles)**, **Heterozygous (1 Risk Allele)**, **Typical / Non-Risk**, **Protective (Green)**, and **Untested (`--`)** SNPs.
   - Click any section to open the **in-app PDF page viewer** scrolled and highlighted right at that table, or expand an inline **large-print SNP table** directly inside the card.
 - **Hidden-by-Default Sorting & Focus Controls + 1-Click Reset:**
-  - Default sort ranks sections by **Homozygous Ratio (Density)**.
-  - Smoothly blend **Ratio ↔ Count** for Homozygous SNPs, adjust **Heterozygous Weight (`0%–100%`)** with its own **Ratio ↔ Count** slider, toggle whether untested `--` rows are included in percentage denominators, and filter small-denominator (`1-SNP`) sections.
+  - Default sort uses a balanced hot-spot score: **50/50 Ratio & Count** for Homozygous SNPs, **30% weight** for Heterozygous SNPs, and **50/50 Ratio & Count** for Heterozygous SNPs.
+  - Smoothly blend **Ratio ↔ Count** (`0%–100%`) for Homozygous SNPs, adjust **Heterozygous Weight (`0%–100%`)** with its own **Ratio ↔ Count** slider, toggle whether untested `--` rows are included in percentage denominators, and filter small-denominator (`1-SNP`) sections.
 - **Audited PDF Saving & Health Coach Sharing:**
   - Generates a **single combined PDF** with the Grand Summary prepended at the front (complete with clickable internal `/GoTo` links and PDF sidebar Bookmarks/Outlines) or a compact **Summary-Only PDF** for printing.
   - Stamps an explicit **Active Focus & Slider Settings Audit Box** (plus any starred **Coaching Focus List** items) onto Page 1 of every saved/shared PDF.

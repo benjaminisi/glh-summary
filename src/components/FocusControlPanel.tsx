@@ -87,7 +87,8 @@ export const FocusControlPanel: React.FC<FocusControlPanelProps> = ({
 
           {isDefault ? (
             <span style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
-              Sorted by <strong>2-Risk-Allele Density (Ratio)</strong> — highest concentration on top
+              Default Focus: <strong>50/50 Ratio &amp; Count</strong>, with{' '}
+              <strong>30% Heterozygous weight</strong>
             </span>
           ) : (
             <span
@@ -121,11 +122,13 @@ export const FocusControlPanel: React.FC<FocusControlPanelProps> = ({
                 1. Homozygous (2 Risk Alleles) Ranking Balance
               </label>
               <span className="slider-value-badge">
-                {homoCountPct === 0
-                  ? '100% Ratio (Default)'
-                  : homoCountPct === 100
-                    ? '100% Count'
-                    : `${homoRatioPct}% Ratio / ${homoCountPct}% Count`}
+                {homoCountPct === 50
+                  ? '50% Ratio / 50% Count (Default)'
+                  : homoCountPct === 0
+                    ? '100% Ratio'
+                    : homoCountPct === 100
+                      ? '100% Count'
+                      : `${homoRatioPct}% Ratio / ${homoCountPct}% Count`}
               </span>
             </div>
             <p style={{ margin: '0 0 0.55rem', fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
@@ -146,7 +149,7 @@ export const FocusControlPanel: React.FC<FocusControlPanelProps> = ({
             />
             <div className="slider-Pole-labels">
               <span>← Pure Ratio (Density %)</span>
-              <span>Balanced 50 / 50</span>
+              <span>Balanced 50 / 50 (Default)</span>
               <span>Pure Count (Total SNPs) →</span>
             </div>
           </div>
@@ -167,7 +170,11 @@ export const FocusControlPanel: React.FC<FocusControlPanelProps> = ({
                   Set 50% (1-vs-2 Alleles)
                 </button>
                 <span className="slider-value-badge">
-                  {hetWeightPct === 0 ? '0% (Off — Default)' : `${hetWeightPct}% Weight`}
+                  {hetWeightPct === 30
+                    ? '30% Weight (Default)'
+                    : hetWeightPct === 0
+                      ? '0% (Off)'
+                      : `${hetWeightPct}% Weight`}
                 </span>
               </div>
             </div>
@@ -189,7 +196,7 @@ export const FocusControlPanel: React.FC<FocusControlPanelProps> = ({
             />
             <div className="slider-Pole-labels">
               <span>0% (Ignore 1-Risk SNPs)</span>
-              <span>50% (1-vs-2 Allele Dosage)</span>
+              <span>30% (Default) • 50% (1-vs-2)</span>
               <span>100% (Equal to 2-Risk)</span>
             </div>
           </div>
@@ -203,11 +210,13 @@ export const FocusControlPanel: React.FC<FocusControlPanelProps> = ({
               <span className="slider-value-badge">
                 {hetWeightPct === 0
                   ? 'Inactive while Weight is 0%'
-                  : hetCountPct === 0
-                    ? '100% Ratio'
-                    : hetCountPct === 100
-                      ? '100% Count'
-                      : `${hetRatioPct}% Ratio / ${hetCountPct}% Count`}
+                  : hetCountPct === 50
+                    ? '50% Ratio / 50% Count (Default)'
+                    : hetCountPct === 0
+                      ? '100% Ratio'
+                      : hetCountPct === 100
+                        ? '100% Count'
+                        : `${hetRatioPct}% Ratio / ${hetCountPct}% Count`}
               </span>
             </div>
             <p style={{ margin: '0 0 0.55rem', fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
@@ -227,7 +236,7 @@ export const FocusControlPanel: React.FC<FocusControlPanelProps> = ({
             />
             <div className="slider-Pole-labels">
               <span>← Heterozygous Ratio (%)</span>
-              <span>Balanced 50 / 50</span>
+              <span>Balanced 50 / 50 (Default)</span>
               <span>Heterozygous Count →</span>
             </div>
           </div>

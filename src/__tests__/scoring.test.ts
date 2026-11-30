@@ -121,8 +121,16 @@ describe('scoreAndSortSections — mathematical & UX invariants', () => {
     },
   ];
 
-  it('sorts strictly by Homozygous Ratio under default controls and flags small samples', () => {
+  it('uses balanced defaults (1: 50/50, 2: 30% weight, 3: 50/50) and flags small samples', () => {
+    expect(DEFAULT_SCORING_CONTROLS).toEqual({
+      homoContinuum: 0.5,
+      hetWeight: 0.3,
+      hetContinuum: 0.5,
+      includeUncalledInDenominator: false,
+      minMeasuredSnps: 1,
+    });
     expect(isDefaultScoringControls(DEFAULT_SCORING_CONTROLS)).toBe(true);
+
     const res = scoreAndSortSections({
       viewMode: 'articles',
       articles,
@@ -130,29 +138,48 @@ describe('scoreAndSortSections — mathematical & UX invariants', () => {
       controls: DEFAULT_SCORING_CONTROLS,
     });
 
+    // Histamine: 0.625, Vitamin B12: 0.600, Hunter-Gatherer (1 SNP): 0.5833, Vitamin K: 0.320
     expect(res.items.map((i) => i.title)).toEqual([
+      'Histamine',
+      'Vitamin B12',
+      'Hunter-Gatherer',
+      'Vitamin K',
+    ]);
+    expect(res.items.find((i) => i.title === 'Hunter-Gatherer')?.isSmallSample).toBe(true);
+    expect(res.items.find((i) => i.title === 'Vitamin B12')?.isSmallSample).toBe(false);
+  });
+
+  it('sorts strictly by Homozygous Ratio at pure Ratio pole (0 / 0 / 0) and Pure Count at (1 / 0 / 0)', () => {
+    const pureRatio = scoreAndSortSections({
+      viewMode: 'articles',
+      articles,
+      topics,
+      controls: {
+        ...DEFAULT_SCORING_CONTROLS,
+        homoContinuum: 0,
+        hetWeight: 0,
+        hetContinuum: 0,
+      },
+    });
+    expect(pureRatio.items.map((i) => i.title)).toEqual([
       'Hunter-Gatherer', // 100%
       'Vitamin B12', // 50%
       'Histamine', // 25%
       'Vitamin K', // 0%
     ]);
-    expect(res.items[0].isSmallSample).toBe(true);
-    expect(res.items[1].isSmallSample).toBe(false);
-  });
 
-  it('transitions smoothly to Pure Homozygous Count when homoContinuum = 1', () => {
-    const controls: ScoringControls = {
-      ...DEFAULT_SCORING_CONTROLS,
-      homoContinuum: 1,
-    };
-    const res = scoreAndSortSections({
+    const pureCount = scoreAndSortSections({
       viewMode: 'articles',
       articles,
       topics,
-      controls,
+      controls: {
+        ...DEFAULT_SCORING_CONTROLS,
+        homoContinuum: 1,
+        hetWeight: 0,
+        hetContinuum: 0,
+      },
     });
-
-    expect(res.items.map((i) => i.title)).toEqual([
+    expect(pureCount.items.map((i) => i.title)).toEqual([
       'Histamine', // 6 homo
       'Vitamin B12', // 3 homo
       'Hunter-Gatherer', // 1 homo
@@ -174,9 +201,6 @@ describe('scoreAndSortSections — mathematical & UX invariants', () => {
       controls,
     });
 
-    // Histamine: 6 + 0 = 6
-    // Vitamin B12: 3 + 0.5*2 = 4 -> tied with Vitamin K (0 + 0.5*8 = 4), B12 wins tie-breaker on higher homoCount!
-    // Let's check 0.6 weight where Vitamin K = 4.8 > Vitamin B12 = 4.2:
     expect(res.items[0].title).toBe('Histamine');
     expect(res.items[1].title).toBe('Vitamin B12');
     expect(res.items[2].title).toBe('Vitamin K');
@@ -222,7 +246,7 @@ describe('scoreAndSortSections — mathematical & UX invariants', () => {
       controls: { ...DEFAULT_SCORING_CONTROLS, minMeasuredSnps: 3 },
     });
     expect(res.hiddenByMinSnpsCount).toBe(1); // Hunter-Gatherer (1 SNP) hidden
-    expect(res.items.map((i) => i.title)).toEqual(['Vitamin B12', 'Histamine', 'Vitamin K']);
+    expect(res.items.map((i) => i.title)).toEqual(['Histamine', 'Vitamin B12', 'Vitamin K']);
   });
 
   it('searches across section titles, genes, RS IDs, and notes with plain-English reasons', () => {
