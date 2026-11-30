@@ -23,6 +23,8 @@ jobs:
       github.event_name != 'delete' ||
       (github.event.ref_type == 'branch' && startsWith(github.event.ref, 'demo'))
     runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
       - name: Checkout source branch
@@ -77,7 +79,7 @@ jobs:
             rsync -av --delete --exclude='.git' --exclude='previews' --exclude='.nojekyll' ./dist/ _gh_pages/
             touch _gh_pages/.nojekyll
             TARGET_URL="https://${REPO_OWNER}.github.io/${REPO_NAME}/"
-            echo "### Deployed Production (`main`)" >> "$GITHUB_STEP_SUMMARY"
+            echo "### Deployed Production (\`main\`)" >> "$GITHUB_STEP_SUMMARY"
             echo "- **Live URL:** ${TARGET_URL}" >> "$GITHUB_STEP_SUMMARY"
           else
             # Sanitize demo* branch name into a clean URL-safe directory slug
