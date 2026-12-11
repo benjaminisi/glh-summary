@@ -9,6 +9,8 @@ import {
   Share2,
   X,
 } from 'lucide-react';
+import { generateAnnotatedLookupPdf } from '../domain/annotatedLookupPdfGenerator';
+import { AnnotatedLookupBundle } from '../domain/lookupTypes';
 import { buildSensibleDefaultFilename, generateSummaryPdf } from '../domain/pdfGenerator';
 import { formatControlsAuditSummary } from '../domain/scoring';
 import {
@@ -30,6 +32,7 @@ import { saveFileToLocalDisk, saveStoredCoachOverrides } from '../services/stora
 interface CoachShareDialogProps {
   report: ParsedReport;
   pdfBytes: Uint8Array | null;
+  annotatedBundle?: AnnotatedLookupBundle | null;
   scoredItems: ScoredSummaryItem[];
   starredIds: Set<string>;
   controls: ScoringControls;
@@ -44,6 +47,7 @@ interface CoachShareDialogProps {
 export const CoachShareDialog: React.FC<CoachShareDialogProps> = ({
   report,
   pdfBytes,
+  annotatedBundle = null,
   scoredItems,
   starredIds,
   controls,
@@ -98,13 +102,27 @@ export const CoachShareDialog: React.FC<CoachShareDialogProps> = ({
   };
 
   const buildCombinedPdfBytes = async (): Promise<{ bytes: Uint8Array; cleanName: string }> => {
+    const cleanName = fileName.trim().endsWith('.pdf')
+      ? fileName.trim()
+      : `${fileName.trim() || 'InnerLiberty-Summary'}.pdf`;
+
+    if (annotatedBundle) {
+      const { pdfBytes: outBytes } = await generateAnnotatedLookupPdf({
+        bundle: annotatedBundle,
+        scoredItems,
+        starredIds,
+        controls,
+        viewMode,
+        searchQuery,
+        mode: 'combined',
+      });
+      return { bytes: outBytes, cleanName };
+    }
+
     let activeBytes = pdfBytes;
     if (!activeBytes) {
       activeBytes = await onRequestReloadHandle();
     }
-    const cleanName = fileName.trim().endsWith('.pdf')
-      ? fileName.trim()
-      : `${fileName.trim() || 'InnerLiberty-Summary'}.pdf`;
 
     const { pdfBytes: outBytes } = await generateSummaryPdf({
       originalPdfBytes: activeBytes ?? new Uint8Array(),

@@ -25,6 +25,18 @@ export interface SnpRow {
   highlightColor: HighlightColorKind;
   alleleMatchCount: number | null; // 0, 1, 2, or null if uncalled/indeterminate
   status: ZygosityStatus;
+  lookupMeta?: {
+    isStudyOnly?: boolean;
+    isNonChipMarker?: boolean;
+    isRare?: boolean;
+    isPalindromic?: boolean;
+    isReferenceRisk?: boolean;
+    rawGenotype?: string | null;
+    wasStrandComplemented?: boolean;
+    variantLabel?: string;
+    typicalSpec?: string;
+    statusNote?: string;
+  };
 }
 
 export interface ArticleSection {
@@ -69,6 +81,11 @@ export interface SectionCounts {
   calledCount: number; // homozygous + heterozygous + wild + protective
   uncalledCount: number; // UNCALLED ("--")
   totalListedCount: number; // calledCount + uncalledCount
+  // Optional metadata for Lookup Sheet mode ("Not established" study-only SNPs)
+  studyCalledCount?: number;
+  studyUncalledCount?: number;
+  studyTotalCount?: number;
+  allRowsTotalCount?: number;
 }
 
 export interface ParsedReport {

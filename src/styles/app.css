@@ -813,6 +813,89 @@ textarea {
   font-weight: 600;
 }
 
+.stat-study {
+  background: #eaf0f6;
+  color: #26455f;
+  border: 1px solid #b8c9da;
+  font-weight: 600;
+}
+
+/* Annotated Google Doc Pathway Section Cards & Tables */
+.annotated-pathway-card {
+  background: var(--bg-surface, #ffffff);
+  border: 1.5px solid var(--border-subtle, #d8d4c8);
+  border-radius: 0.9rem;
+  overflow: hidden;
+  scroll-margin-top: 5.5rem;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.annotated-pathway-card.is-starred {
+  border-color: #d99b16;
+}
+
+.annotated-pathway-card.is-highlighted-target {
+  border-color: var(--brand-primary, #195c49);
+  box-shadow: 0 0 0 3px rgba(25, 92, 73, 0.22);
+}
+
+.annotated-pathway-header {
+  padding: 1rem 1.25rem;
+  background: var(--bg-elevated, #f7f5ee);
+  border-bottom: 1.5px solid var(--border-subtle, #d8d4c8);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.annotated-lookup-table tr.lookup-row-homo {
+  background: #fdf2ee;
+}
+
+.annotated-lookup-table tr.lookup-row-homo td:first-child {
+  border-left: 4px solid var(--homo-solid, #c84b24);
+}
+
+.annotated-lookup-table tr.lookup-row-het {
+  background: #fef9eb;
+}
+
+.annotated-lookup-table tr.lookup-row-het td:first-child {
+  border-left: 4px solid var(--het-solid, #d99b16);
+}
+
+.lookup-rare-tag {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #6b215c;
+  background: #f8eaf5;
+  border: 1px solid #d4a6cb;
+  padding: 0.08rem 0.45rem;
+  border-radius: 0.35rem;
+}
+
+.strand-flip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.73rem;
+  font-weight: 700;
+  padding: 0.12rem 0.45rem;
+  border-radius: 0.35rem;
+  border: 1px solid var(--border-strong, #8e9b94);
+  background: var(--bg-surface, #ffffff);
+  color: var(--text-secondary, #394e47);
+  cursor: pointer;
+}
+
+.strand-flip-btn[aria-pressed='true'] {
+  background: var(--brand-primary, #195c49);
+  border-color: var(--brand-primary, #195c49);
+  color: #ffffff;
+}
+
 .card-actions-col {
   display: flex;
   align-items: center;

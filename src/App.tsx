@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   Download,
   FileSpreadsheet,
   FolderOpen,
@@ -10,25 +9,36 @@ import {
 } from 'lucide-react';
 import { applyBrandTheme } from './branding/applyBrandTheme';
 import { BRANDING } from './branding/branding.config';
+import { AnnotatedLookupSectionView } from './components/AnnotatedLookupSectionView';
 import { CoachShareDialog } from './components/CoachShareDialog';
 import { FeedbackSupportBlock } from './components/FeedbackSupportBlock';
-import { FileDropHero } from './components/FileDropHero';
 import { FocusControlPanel } from './components/FocusControlPanel';
+import { GoogleDocSourceBar } from './components/GoogleDocSourceBar';
 import { HeaderBar } from './components/HeaderBar';
-import { PdfSectionViewerModal } from './components/PdfSectionViewerModal';
+import { RawGenomeDropHero } from './components/RawGenomeDropHero';
 import { SavePdfDialog } from './components/SavePdfDialog';
 import { SummaryList } from './components/SummaryList';
 import { SummaryToolbar } from './components/SummaryToolbar';
 import { generateSummaryCsv } from './domain/csvExporter';
-import { parseGeneticReportPdf } from './domain/pdfParser';
+import {
+  annotateLookupSheetWithGenome,
+  collectLookupTargetRsIds,
+} from './domain/genomeAnnotator';
+import { parseLookupDocxBytes } from './domain/lookupDocParser';
+import { LookupSheetTemplate, ParsedRawGenome } from './domain/lookupTypes';
+import { parseRawGenomeFile } from './domain/rawGenomeParser';
 import { formatControlsAuditSummary, scoreAndSortSections } from './domain/scoring';
 import {
-  ParsedReport,
   ScoredSummaryItem,
   ScoringControls,
-  SummaryViewMode,
   TextComfortSize,
 } from './domain/types';
+import {
+  fetchPrivateGoogleDocViaOAuth,
+  loadGoogleDocWithFallback,
+  ParsedGoogleDocTarget,
+  resolveInitialGoogleDocTarget,
+} from './services/googleDocLoader';
 import {
   resolveCoachShareConfig,
   ResolvedCoachShareConfig,
@@ -37,9 +47,8 @@ import {
   clearAllLocalSessionData,
   loadStarredIds,
   loadUiPreferences,
-  reloadPdfFromStoredHandle,
-  restoreActiveReportSession,
-  saveActiveReportSession,
+  restoreActiveGenomeSession,
+  saveActiveGenomeSession,
   saveFileToLocalDisk,
   saveStarredIds,
   saveUiPreferences,
@@ -50,31 +59,39 @@ export const App: React.FC = () => {
 
   const [textSize, setTextSize] = useState<TextComfortSize>(initialPrefs.textSize);
   const [controls, setControls] = useState<ScoringControls>(initialPrefs.controls);
-  const [viewMode, setViewMode] = useState<SummaryViewMode>(initialPrefs.viewMode);
 
   const [coachConfig, setCoachConfig] = useState<ResolvedCoachShareConfig>(() =>
     resolveCoachShareConfig()
   );
 
-  const [report, setReport] = useState<ParsedReport | null>(null);
-  const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
-  const [hasStoredHandle, setHasStoredHandle] = useState<boolean>(false);
+  const [docTarget, setDocTarget] = useState<ParsedGoogleDocTarget>(() =>
+    resolveInitialGoogleDocTarget()
+  );
+  const [template, setTemplate] = useState<LookupSheetTemplate | null>(null);
+  const [genome, setGenome] = useState<ParsedRawGenome | null>(null);
+  const [clientLabel, setClientLabel] = useState<string>('');
+  const [manualFlipRsIds, setManualFlipRsIds] = useState<Set<string>>(new Set());
   const [starredIds, setStarredIds] = useState<Set<string>>(new Set());
 
   const [isRestoring, setIsRestoring] = useState<boolean>(true);
-  const [isParsing, setIsParsing] = useState<boolean>(false);
-  const [parseProgress, setParseProgress] = useState<{ current: number; total: number } | null>(
-    null
-  );
+  const [isWorking, setIsWorking] = useState<boolean>(false);
+  const [isLoadingDoc, setIsLoadingDoc] = useState<boolean>(false);
+  const [workStatusText, setWorkStatusText] = useState<string | null>(null);
+  const [variantsScanned, setVariantsScanned] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const [topicFilterId, setTopicFilterId] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showOnlyStarred, setShowOnlyStarred] = useState<boolean>(false);
+  const [highlightedSectionId, setHighlightedSectionId] = useState<string | null>(null);
 
-  const [activeViewerItem, setActiveViewerItem] = useState<ScoredSummaryItem | null>(null);
   const [isSaveModalOpen, setIsSaveModalOpen] = useState<boolean>(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState<boolean>(false);
+
+  const summaryTopRef = useRef<HTMLElement | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+
+  // Flat section view mode ("articles" represents individual pathway sections; no nested sub-articles)
+  const viewMode = 'articles' as const;
 
   useEffect(() => {
     applyBrandTheme(BRANDING);
@@ -83,80 +100,188 @@ export const App: React.FC = () => {
   useEffect(() => {
     document.documentElement.setAttribute('data-comfort-size', textSize);
     saveUiPreferences({ textSize, controls, viewMode });
-  }, [textSize, controls, viewMode]);
+  }, [textSize, controls]);
 
+  // Restore saved genome session (if any) and fetch the live Google Doc
   useEffect(() => {
     let mounted = true;
-    restoreActiveReportSession()
+    restoreActiveGenomeSession()
       .then(async (restored) => {
         if (!mounted || !restored) return;
-        setReport(restored.report);
-        setPdfBytes(restored.pdfBytes);
-        setHasStoredHandle(restored.hasFileHandle);
-        const stars = await loadStarredIds(restored.report.reportFingerprint);
+        const loadedDoc = await loadGoogleDocWithFallback(docTarget);
+        if (!mounted) return;
+        setGenome(restored.genome);
+        setClientLabel(restored.clientLabel);
+        setManualFlipRsIds(restored.manualFlipRsIds);
+        setTemplate(loadedDoc);
+
+        const fp = `${restored.genome.genomeFingerprint}_${loadedDoc.docId}`;
+        const stars = await loadStarredIds(fp);
         if (mounted) {
           setStarredIds(stars);
         }
       })
+      .catch(() => {
+        // If offline and non-default doc failed during restore, let user re-select cleanly
+      })
       .finally(() => {
         if (mounted) setIsRestoring(false);
       });
+
     return () => {
       mounted = false;
     };
   }, []);
 
-  const handleSelectFile = useCallback(
-    async (file: File, handle?: FileSystemFileHandle | null) => {
+  const annotatedBundle = useMemo(() => {
+    if (!template || !genome) return null;
+    return annotateLookupSheetWithGenome(template, genome, {
+      manualStrandFlipRsIds: manualFlipRsIds,
+      clientLabel: clientLabel.trim() || undefined,
+    });
+  }, [template, genome, manualFlipRsIds, clientLabel]);
+
+  const report = annotatedBundle?.report ?? null;
+
+  const handleSelectGenomeFile = useCallback(
+    async (file: File) => {
       setErrorMessage(null);
-      setIsParsing(true);
-      setParseProgress(null);
+      setIsWorking(true);
+      setVariantsScanned(0);
+      setWorkStatusText('Loading Google Doc Lookup Sheet...');
 
       try {
-        const buffer = await file.arrayBuffer();
-        const bytes = new Uint8Array(buffer);
-        const parsed = await parseGeneticReportPdf(bytes, {
-          fileName: file.name,
-          onProgress: (current, total) => setParseProgress({ current, total }),
-        });
-
-        if (parsed.articles.length === 0) {
-          throw new Error(
-            'No Genetic Lifehacks "Article:" SNP tables were found in this PDF. Please verify you selected your Genes Interpretation Summary PDF.'
-          );
+        // 1. Load live Google Doc first (or reuse if already loaded for current docTarget)
+        let activeTemplate =
+          template && template.docId === docTarget.docId ? template : null;
+        if (!activeTemplate) {
+          activeTemplate = await loadGoogleDocWithFallback(docTarget);
+          setTemplate(activeTemplate);
         }
 
-        setReport(parsed);
-        setPdfBytes(bytes);
-        setHasStoredHandle(Boolean(handle));
-        setTopicFilterId('ALL');
+        // 2. Stream-parse user's raw genome file 100% locally in the browser
+        setWorkStatusText('Reading Your Raw Genome Data Privately...');
+        const targetRsIds = collectLookupTargetRsIds(activeTemplate);
+        const parsedGenome = await parseRawGenomeFile(file, {
+          fileName: file.name,
+          targetRsIds,
+          onProgress: (count) => setVariantsScanned(count),
+        });
+
+        const freshFlips = new Set<string>();
+        setGenome(parsedGenome);
+        setManualFlipRsIds(freshFlips);
         setSearchQuery('');
         setShowOnlyStarred(false);
+        setHighlightedSectionId(null);
 
-        const existingStars = await loadStarredIds(parsed.reportFingerprint);
+        const fp = `${parsedGenome.genomeFingerprint}_${activeTemplate.docId}`;
+        const existingStars = await loadStarredIds(fp);
         setStarredIds(existingStars);
-        await saveActiveReportSession(bytes, parsed, handle);
+
+        await saveActiveGenomeSession(parsedGenome, {
+          clientLabel: clientLabel.trim() || undefined,
+          manualFlipRsIds: freshFlips,
+        });
       } catch (err) {
         setErrorMessage(
           err instanceof Error
             ? err.message
-            : 'Unable to read that PDF file. Please choose a valid PDF report.'
+            : 'Unable to read that raw genome data file. Please select a valid 23andMe, SelfDecode, or AncestryDNA raw file.'
         );
       } finally {
-        setIsParsing(false);
-        setParseProgress(null);
+        setIsWorking(false);
+        setWorkStatusText(null);
+        setVariantsScanned(null);
       }
     },
-    []
+    [template, docTarget, clientLabel]
   );
 
-  const handleRequestReloadHandle = useCallback(async (): Promise<Uint8Array | null> => {
-    const reloaded = await reloadPdfFromStoredHandle();
-    if (reloaded) {
-      setPdfBytes(reloaded);
+  const handleRefreshGoogleDoc = useCallback(async () => {
+    setErrorMessage(null);
+    setIsLoadingDoc(true);
+    try {
+      const refreshed = await loadGoogleDocWithFallback(docTarget);
+      setTemplate(refreshed);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Could not refresh the Google Doc lookup sheet.'
+      );
+    } finally {
+      setIsLoadingDoc(false);
     }
-    return reloaded;
-  }, []);
+  }, [docTarget]);
+
+  const handleChangeDocTarget = useCallback(
+    async (nextTarget: ParsedGoogleDocTarget) => {
+      setDocTarget(nextTarget);
+      setErrorMessage(null);
+      if (!genome) {
+        setTemplate(null);
+        return;
+      }
+      setIsLoadingDoc(true);
+      try {
+        const nextDoc = await loadGoogleDocWithFallback(nextTarget);
+        setTemplate(nextDoc);
+        const fp = `${genome.genomeFingerprint}_${nextDoc.docId}`;
+        const stars = await loadStarredIds(fp);
+        setStarredIds(stars);
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : 'Could not load that Google Doc. Verify its Share setting is "Anyone with the link: Viewer" or upload a .docx export.'
+        );
+      } finally {
+        setIsLoadingDoc(false);
+      }
+    },
+    [genome]
+  );
+
+  const handleUploadDocxFallback = useCallback(
+    async (file: File) => {
+      setErrorMessage(null);
+      setIsLoadingDoc(true);
+      try {
+        const buf = await file.arrayBuffer();
+        const parsedDoc = await parseLookupDocxBytes(new Uint8Array(buf), {
+          docId: docTarget.docId,
+          sourceUrl: docTarget.canonicalUrl,
+          sourceKind: 'uploaded-docx',
+        });
+        setTemplate(parsedDoc);
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error ? err.message : 'Unable to parse that .docx lookup sheet.'
+        );
+      } finally {
+        setIsLoadingDoc(false);
+      }
+    },
+    [docTarget]
+  );
+
+  const handleSignInGoogleDoc = useCallback(async () => {
+    if (!coachConfig.googleOAuthClientId) return;
+    setErrorMessage(null);
+    setIsLoadingDoc(true);
+    try {
+      const livePrivateDoc = await fetchPrivateGoogleDocViaOAuth({
+        clientId: coachConfig.googleOAuthClientId,
+        target: docTarget,
+      });
+      setTemplate(livePrivateDoc);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Google Sign-In for Google Docs was cancelled or failed.'
+      );
+    } finally {
+      setIsLoadingDoc(false);
+    }
+  }, [coachConfig.googleOAuthClientId, docTarget]);
 
   const handleToggleStar = useCallback(
     (id: string) => {
@@ -176,18 +301,61 @@ export const App: React.FC = () => {
     [report]
   );
 
-  const handleSwitchPdf = useCallback(() => {
-    setReport(null);
-    setPdfBytes(null);
+  const handleToggleManualStrandFlip = useCallback(
+    (rsId: string) => {
+      const key = rsId.toLowerCase();
+      setManualFlipRsIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) {
+          next.delete(key);
+        } else {
+          next.add(key);
+        }
+        if (genome) {
+          saveActiveGenomeSession(genome, {
+            clientLabel: clientLabel.trim() || undefined,
+            manualFlipRsIds: next,
+          });
+        }
+        return next;
+      });
+    },
+    [genome, clientLabel]
+  );
+
+  const handleJumpToSection = useCallback((item: ScoredSummaryItem) => {
+    const el = document.getElementById(`annotated-section-${item.id}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setHighlightedSectionId(item.id);
+      if (highlightTimerRef.current) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      highlightTimerRef.current = window.setTimeout(() => {
+        setHighlightedSectionId(null);
+      }, 2800);
+    }
+  }, []);
+
+  const handleBackToSummary = useCallback(() => {
+    if (summaryTopRef.current) {
+      summaryTopRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  const handleSwitchGenomeFile = useCallback(() => {
+    setGenome(null);
     setErrorMessage(null);
   }, []);
 
   const handleForgetLocalData = useCallback(async () => {
     await clearAllLocalSessionData(report?.reportFingerprint);
-    setReport(null);
-    setPdfBytes(null);
+    setGenome(null);
     setStarredIds(new Set());
-    setHasStoredHandle(false);
+    setManualFlipRsIds(new Set());
+    setClientLabel('');
     setErrorMessage(null);
   }, [report]);
 
@@ -205,17 +373,15 @@ export const App: React.FC = () => {
       articles: report.articles,
       topics: report.topics,
       controls,
-      topicFilterId,
+      topicFilterId: 'ALL',
       searchQuery,
       onlyStarredIds: showOnlyStarred ? starredIds : null,
     });
-  }, [report, viewMode, controls, topicFilterId, searchQuery, showOnlyStarred, starredIds]);
+  }, [report, controls, searchQuery, showOnlyStarred, starredIds]);
 
-  // Also compute the unfiltered scored list for complete PDF saving/sharing when no search is intended,
-  // or pass scoredResult.items so what the user sees matches what they export!
   const auditSummary = useMemo(
     () => formatControlsAuditSummary(controls, viewMode),
-    [controls, viewMode]
+    [controls]
   );
 
   const handleExportCsv = useCallback(async () => {
@@ -231,7 +397,9 @@ export const App: React.FC = () => {
       ? `${BRANDING.defaultFilenamePrefix}_${report.clientLabel.replace(/[^a-zA-Z0-9]+/g, '-')}.csv`
       : `${BRANDING.defaultFilenamePrefix}.csv`;
     await saveFileToLocalDisk(csv, baseName, 'text/csv;charset=utf-8');
-  }, [report, scoredResult.items, starredIds, controls, viewMode]);
+  }, [report, scoredResult.items, starredIds, controls]);
+
+  const noopReloadHandle = useCallback(async () => null, []);
 
   return (
     <div className="app-shell">
@@ -241,39 +409,81 @@ export const App: React.FC = () => {
         <div className="container">
           {isRestoring ? (
             <div style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--text-secondary)' }}>
-              Checking saved session on this device...
+              Checking saved genome session on this device...
             </div>
-          ) : !report ? (
-            <FileDropHero
-              isParsing={isParsing}
-              parseProgress={parseProgress}
+          ) : !annotatedBundle || !report || !genome || !template ? (
+            <RawGenomeDropHero
+              isWorking={isWorking}
+              statusText={workStatusText}
+              variantsScanned={variantsScanned}
               errorMessage={errorMessage}
-              coachConfiguredLabel={
-                coachConfig.driveFolderUrl ? coachConfig.coachLabel : null
-              }
-              onSelectFile={handleSelectFile}
+              coachConfiguredLabel={coachConfig.driveFolderUrl ? coachConfig.coachLabel : null}
+              docTarget={docTarget}
+              clientLabel={clientLabel}
+              onChangeClientLabel={setClientLabel}
+              onChangeDocTarget={handleChangeDocTarget}
+              onSelectGenomeFile={handleSelectGenomeFile}
             />
           ) : (
             <>
-              {/* Overview & Primary Action Bar */}
-              <section className="report-overview-banner" aria-label="Loaded report summary">
+              {/* Active Google Doc Source & Live Sync Bar */}
+              <GoogleDocSourceBar
+                template={template}
+                docTarget={docTarget}
+                isLoadingDoc={isLoadingDoc}
+                googleOAuthClientId={coachConfig.googleOAuthClientId}
+                onRefreshDoc={handleRefreshGoogleDoc}
+                onChangeDocTarget={handleChangeDocTarget}
+                onUploadDocxFallback={handleUploadDocxFallback}
+                onSignInGoogleDoc={handleSignInGoogleDoc}
+              />
+
+              {errorMessage && (
+                <div className="alert-banner" role="alert">
+                  <div>{errorMessage}</div>
+                </div>
+              )}
+
+              {/* Prioritized Table-of-Contents Summary Overview & Primary Action Bar */}
+              <section
+                ref={summaryTopRef}
+                id="prioritized-summary-top"
+                className="report-overview-banner"
+                aria-label="Prioritized summary and actions"
+                style={{ scrollMarginTop: '5.5rem' }}
+              >
                 <div>
                   <h2 style={{ fontSize: '1.45rem' }}>
-                    Grand Summary of Genomic Hot Spots
+                    Prioritized Summary &amp; Table of Contents
                     {report.clientLabel ? ` — ${report.clientLabel}` : ''}
                   </h2>
                   <div className="report-meta-chips">
-                    <span className="meta-chip">File: {report.fileName}</span>
-                    <span className="meta-chip">{report.totalPages} Pages</span>
-                    <span className="meta-chip">{report.articles.length} Sections</span>
                     <span className="meta-chip">
-                      {report.overallCounts.calledCount} Measured SNPs (
+                      Genome: {genome.fileName} ({genome.platform})
+                    </span>
+                    {genome.genomeDateLabel && (
+                      <span className="meta-chip">Dated: {genome.genomeDateLabel}</span>
+                    )}
+                    <span className="meta-chip">
+                      {genome.totalVariantsScanned.toLocaleString()} Markers in File
+                    </span>
+                    <span className="meta-chip">
+                      {report.overallCounts.calledCount} Risk-Scored SNPs (
                       {report.overallCounts.homozygousCount} 2-Risk,{' '}
                       {report.overallCounts.heterozygousCount} 1-Risk)
                     </span>
-                    {report.overallCounts.uncalledCount > 0 && (
+                    {(report.overallCounts.studyCalledCount ?? 0) > 0 && (
                       <span className="meta-chip">
-                        {report.overallCounts.uncalledCount} Untested (--)
+                        {report.overallCounts.studyCalledCount} Study-Only Matched
+                      </span>
+                    )}
+                    {((report.overallCounts.uncalledCount ?? 0) +
+                      (report.overallCounts.studyUncalledCount ?? 0)) >
+                      0 && (
+                      <span className="meta-chip">
+                        {(report.overallCounts.uncalledCount ?? 0) +
+                          (report.overallCounts.studyUncalledCount ?? 0)}{' '}
+                        Untested (--)
                       </span>
                     )}
                   </div>
@@ -286,7 +496,7 @@ export const App: React.FC = () => {
                     onClick={() => setIsSaveModalOpen(true)}
                   >
                     <Download size={18} aria-hidden="true" />
-                    <span>Save Summary PDF</span>
+                    <span>Save Annotated PDF</span>
                   </button>
 
                   <button
@@ -302,7 +512,7 @@ export const App: React.FC = () => {
                     type="button"
                     className="btn btn-secondary"
                     onClick={handleExportCsv}
-                    title="Export summary table as a spreadsheet (.csv)"
+                    title="Export prioritized pathway summary as a spreadsheet (.csv)"
                   >
                     <FileSpreadsheet size={18} aria-hidden="true" />
                     <span>CSV</span>
@@ -312,7 +522,7 @@ export const App: React.FC = () => {
                     type="button"
                     className="btn btn-secondary"
                     onClick={() => window.print()}
-                    title="Print this summary list"
+                    title="Print prioritized summary and annotated lookup tables"
                   >
                     <Printer size={18} aria-hidden="true" />
                     <span>Print</span>
@@ -321,18 +531,18 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     className="btn btn-ghost"
-                    onClick={handleSwitchPdf}
-                    title="Open a different PDF report"
+                    onClick={handleSwitchGenomeFile}
+                    title="Select a different 23andMe, SelfDecode, or AncestryDNA raw data file"
                   >
                     <FolderOpen size={18} aria-hidden="true" />
-                    <span>Switch PDF</span>
+                    <span>Switch Genome File</span>
                   </button>
 
                   <button
                     type="button"
                     className="btn btn-ghost"
                     onClick={handleForgetLocalData}
-                    title="Remove saved report data from this browser"
+                    title="Remove saved genome data from this browser"
                   >
                     <Trash2 size={18} aria-hidden="true" />
                     <span>Clear Saved Data</span>
@@ -346,14 +556,6 @@ export const App: React.FC = () => {
                 <div>{auditSummary.detailLines.join('  •  ')}</div>
               </div>
 
-              {/* Parser Warnings (e.g., if printed without background colors) */}
-              {report.warnings.map((w) => (
-                <div key={w} className="alert-banner" role="status">
-                  <AlertTriangle size={22} style={{ flexShrink: 0, marginTop: '0.1rem' }} />
-                  <div>{w}</div>
-                </div>
-              ))}
-
               {/* Hidden-by-Default Sorting & Focus Control Panel */}
               <FocusControlPanel
                 controls={controls}
@@ -361,32 +563,42 @@ export const App: React.FC = () => {
                 onChangeControls={setControls}
               />
 
-              {/* View Mode Toggle, Search, Topic Filter, & Focus List Filter */}
+              {/* Search & Coaching Focus List Filter (flat pathway sections, no sub-articles) */}
               <SummaryToolbar
                 viewMode={viewMode}
                 articleTotal={report.articles.length}
                 topicTotal={report.topics.length}
                 topics={report.topics}
-                topicFilterId={topicFilterId}
+                topicFilterId="ALL"
                 searchQuery={searchQuery}
                 starredCount={starredIds.size}
                 showOnlyStarred={showOnlyStarred}
-                onChangeViewMode={(m) => {
-                  setViewMode(m);
-                  setShowOnlyStarred(false);
-                }}
-                onChangeTopicFilter={setTopicFilterId}
+                flatSectionsOnly={true}
+                onChangeViewMode={() => undefined}
+                onChangeTopicFilter={() => undefined}
                 onChangeSearchQuery={setSearchQuery}
                 onToggleShowOnlyStarred={() => setShowOnlyStarred((v) => !v)}
               />
 
-              {/* Ranked Summary Entries */}
+              {/* Prioritized Pathway Summary Entries (1-click jump to annotated pathway below) */}
               <SummaryList
                 items={scoredResult.items}
                 starredIds={starredIds}
                 includeUncalledInDenominator={controls.includeUncalledInDenominator}
+                isLookupMode={true}
                 onToggleStar={handleToggleStar}
-                onJumpToSection={(item) => setActiveViewerItem(item)}
+                onJumpToSection={handleJumpToSection}
+              />
+
+              {/* Full Annotated Google Doc Lookup Sheet */}
+              <AnnotatedLookupSectionView
+                bundle={annotatedBundle}
+                starredIds={starredIds}
+                highlightedSectionId={highlightedSectionId}
+                manualFlipRsIds={manualFlipRsIds}
+                onToggleStar={handleToggleStar}
+                onToggleManualStrandFlip={handleToggleManualStrandFlip}
+                onBackToSummary={handleBackToSummary}
               />
             </>
           )}
@@ -408,40 +620,31 @@ export const App: React.FC = () => {
               <strong>{BRANDING.brandName}</strong> ({BRANDING.domainName}) —{' '}
               {BRANDING.footerDisclaimer}
             </span>
-            <span>100% Client-Side Local Processing</span>
+            <span>100% Client-Side Local Genome Processing</span>
           </div>
         </div>
       </footer>
 
-      {activeViewerItem && report && (
-        <PdfSectionViewerModal
-          item={activeViewerItem}
-          pdfBytes={pdfBytes}
-          totalPages={report.totalPages}
-          hasStoredFileHandle={hasStoredHandle}
-          onRequestReloadHandle={handleRequestReloadHandle}
-          onClose={() => setActiveViewerItem(null)}
-        />
-      )}
-
-      {isSaveModalOpen && report && (
+      {isSaveModalOpen && report && annotatedBundle && (
         <SavePdfDialog
           report={report}
-          pdfBytes={pdfBytes}
+          pdfBytes={null}
+          annotatedBundle={annotatedBundle}
           scoredItems={scoredResult.items}
           starredIds={starredIds}
           controls={controls}
           viewMode={viewMode}
           searchQuery={searchQuery}
-          onRequestReloadHandle={handleRequestReloadHandle}
+          onRequestReloadHandle={noopReloadHandle}
           onClose={() => setIsSaveModalOpen(false)}
         />
       )}
 
-      {isShareModalOpen && report && (
+      {isShareModalOpen && report && annotatedBundle && (
         <CoachShareDialog
           report={report}
-          pdfBytes={pdfBytes}
+          pdfBytes={null}
+          annotatedBundle={annotatedBundle}
           scoredItems={scoredResult.items}
           starredIds={starredIds}
           controls={controls}
@@ -449,7 +652,7 @@ export const App: React.FC = () => {
           searchQuery={searchQuery}
           coachConfig={coachConfig}
           onUpdateCoachConfig={setCoachConfig}
-          onRequestReloadHandle={handleRequestReloadHandle}
+          onRequestReloadHandle={noopReloadHandle}
           onClose={() => setIsShareModalOpen(false)}
         />
       )}

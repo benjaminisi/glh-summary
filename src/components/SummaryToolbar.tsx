@@ -11,6 +11,7 @@ interface SummaryToolbarProps {
   searchQuery: string;
   starredCount: number;
   showOnlyStarred: boolean;
+  flatSectionsOnly?: boolean;
   onChangeViewMode: (mode: SummaryViewMode) => void;
   onChangeTopicFilter: (topicId: string) => void;
   onChangeSearchQuery: (q: string) => void;
@@ -26,6 +27,7 @@ export const SummaryToolbar: React.FC<SummaryToolbarProps> = ({
   searchQuery,
   starredCount,
   showOnlyStarred,
+  flatSectionsOnly = false,
   onChangeViewMode,
   onChangeTopicFilter,
   onChangeSearchQuery,
@@ -33,30 +35,32 @@ export const SummaryToolbar: React.FC<SummaryToolbarProps> = ({
 }) => {
   return (
     <div className="summary-toolbar">
-      <div
-        className="segmented-toggle"
-        role="tablist"
-        aria-label="Summary grouping level"
-      >
-        <button
-          type="button"
-          role="tab"
-          className="seg-btn"
-          aria-selected={viewMode === 'articles'}
-          onClick={() => onChangeViewMode('articles')}
+      {!flatSectionsOnly && (
+        <div
+          className="segmented-toggle"
+          role="tablist"
+          aria-label="Summary grouping level"
         >
-          Sections ({articleTotal})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className="seg-btn"
-          aria-selected={viewMode === 'topics'}
-          onClick={() => onChangeViewMode('topics')}
-        >
-          Broad Topics ({topicTotal})
-        </button>
-      </div>
+          <button
+            type="button"
+            role="tab"
+            className="seg-btn"
+            aria-selected={viewMode === 'articles'}
+            onClick={() => onChangeViewMode('articles')}
+          >
+            Sections ({articleTotal})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="seg-btn"
+            aria-selected={viewMode === 'topics'}
+            onClick={() => onChangeViewMode('topics')}
+          >
+            Broad Topics ({topicTotal})
+          </button>
+        </div>
+      )}
 
       <div className="search-box-wrap">
         <Search

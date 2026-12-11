@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Download, X } from 'lucide-react';
+import { generateAnnotatedLookupPdf } from '../domain/annotatedLookupPdfGenerator';
+import { AnnotatedLookupBundle } from '../domain/lookupTypes';
 import {
   buildSensibleDefaultFilename,
   generateSummaryPdf,
@@ -17,6 +19,7 @@ import { saveFileToLocalDisk } from '../services/storage';
 interface SavePdfDialogProps {
   report: ParsedReport;
   pdfBytes: Uint8Array | null;
+  annotatedBundle?: AnnotatedLookupBundle | null;
   scoredItems: ScoredSummaryItem[];
   starredIds: Set<string>;
   controls: ScoringControls;
@@ -29,6 +32,7 @@ interface SavePdfDialogProps {
 export const SavePdfDialog: React.FC<SavePdfDialogProps> = ({
   report,
   pdfBytes,
+  annotatedBundle = null,
   scoredItems,
   starredIds,
   controls,
@@ -68,30 +72,45 @@ export const SavePdfDialog: React.FC<SavePdfDialogProps> = ({
     setIsGenerating(true);
 
     try {
-      let activeBytes = pdfBytes;
-      if (exportMode === 'combined' && !activeBytes) {
-        activeBytes = await onRequestReloadHandle();
-        if (!activeBytes) {
-          throw new Error(
-            'Original PDF bytes are needed to build the combined PDF. Please re-select your PDF file or choose "Summary Pages Only".'
-          );
-        }
-      }
-
       const cleanName = fileName.trim().endsWith('.pdf')
         ? fileName.trim()
         : `${fileName.trim() || 'InnerLiberty-Summary'}.pdf`;
 
-      const { pdfBytes: outBytes } = await generateSummaryPdf({
-        originalPdfBytes: activeBytes ?? new Uint8Array(),
-        report,
-        scoredItems,
-        starredIds,
-        controls,
-        viewMode,
-        searchQuery,
-        mode: exportMode,
-      });
+      let outBytes: Uint8Array;
+      if (annotatedBundle) {
+        const generated = await generateAnnotatedLookupPdf({
+          bundle: annotatedBundle,
+          scoredItems,
+          starredIds,
+          controls,
+          viewMode,
+          searchQuery,
+          mode: exportMode,
+        });
+        outBytes = generated.pdfBytes;
+      } else {
+        let activeBytes = pdfBytes;
+        if (exportMode === 'combined' && !activeBytes) {
+          activeBytes = await onRequestReloadHandle();
+          if (!activeBytes) {
+            throw new Error(
+              'Original PDF bytes are needed to build the combined PDF. Please re-select your PDF file or choose "Summary Pages Only".'
+            );
+          }
+        }
+
+        const generated = await generateSummaryPdf({
+          originalPdfBytes: activeBytes ?? new Uint8Array(),
+          report,
+          scoredItems,
+          starredIds,
+          controls,
+          viewMode,
+          searchQuery,
+          mode: exportMode,
+        });
+        outBytes = generated.pdfBytes;
+      }
 
       const res = await saveFileToLocalDisk(outBytes, cleanName, 'application/pdf');
       if (res.saved) {
@@ -167,10 +186,15 @@ export const SavePdfDialog: React.FC<SavePdfDialogProps> = ({
                 style={{ marginTop: '0.25rem', width: '1.2rem', height: '1.2rem' }}
               />
               <div>
-                <strong>Complete Report + Clickable Grand Summary (Recommended)</strong>
+                <strong>
+                  {annotatedBundle
+                    ? 'Complete Annotated Lookup Document + Prioritized Summary (Recommended)'
+                    : 'Complete Report + Clickable Grand Summary (Recommended)'}
+                </strong>
                 <div style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
-                  Inserts your Grand Summary right at the front of your {report.totalPages}-page
-                  report with 1-click links and bookmarks to every section.
+                  {annotatedBundle
+                    ? `Places your prioritized Table-of-Contents summary at the front with 1-click links to all ${annotatedBundle.annotatedSections.length} pathway tables annotated with your alleles and risk status.`
+                    : `Inserts your Grand Summary right at the front of your ${report.totalPages}-page report with 1-click links and bookmarks to every section.`}
                 </div>
               </div>
             </label>
@@ -184,10 +208,11 @@ export const SavePdfDialog: React.FC<SavePdfDialogProps> = ({
                 style={{ marginTop: '0.25rem', width: '1.2rem', height: '1.2rem' }}
               />
               <div>
-                <strong>Grand Summary Pages Only (Compact for Paper Printing)</strong>
+                <strong>Prioritized Summary Pages Only (Compact for Paper Printing)</strong>
                 <div style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
-                  Saves just the short summary pages without attaching the {report.totalPages}{' '}
-                  original pages.
+                  {annotatedBundle
+                    ? 'Saves just the prioritized Table-of-Contents summary pages without the detailed pathway tables.'
+                    : `Saves just the short summary pages without attaching the ${report.totalPages} original pages.`}
                 </div>
               </div>
             </label>

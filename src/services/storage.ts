@@ -1,4 +1,5 @@
 import { del, get, set } from 'idb-keyval';
+import { GenomePlatformKind, ParsedRawGenome } from '../domain/lookupTypes';
 import {
   DEFAULT_SCORING_CONTROLS,
   ParsedReport,
@@ -11,6 +12,8 @@ const IDB_SESSION_PDF_KEY = 'glh_active_pdf_bytes_v1';
 const IDB_SESSION_REPORT_KEY = 'glh_active_parsed_report_v1';
 const IDB_SESSION_HANDLE_KEY = 'glh_active_file_handle_v1';
 const IDB_STARRED_PREFIX = 'glh_starred_v1_';
+const IDB_GENOME_META_KEY = 'glh_active_raw_genome_meta_v1';
+const IDB_GENOME_TSV_KEY = 'glh_active_raw_genome_tsv_v1';
 
 const LS_PREFS_KEY = 'glh_ui_prefs_v2';
 const LS_COACH_OVERRIDE_KEY = 'glh_coach_config_override_v1';
@@ -180,12 +183,101 @@ export async function saveStarredIds(
   }
 }
 
+export interface StoredRawGenomeMeta {
+  fileName: string;
+  fileByteLength: number;
+  genomeFingerprint: string;
+  platform: GenomePlatformKind;
+  buildLabel?: string;
+  genomeDateLabel?: string;
+  totalVariantsScanned: number;
+  calledVariantsScanned: number;
+  clientLabel?: string;
+  manualFlipRsIds?: string[];
+}
+
+export interface RestoredGenomeSession {
+  genome: ParsedRawGenome;
+  clientLabel: string;
+  manualFlipRsIds: Set<string>;
+}
+
+export async function saveActiveGenomeSession(
+  genome: ParsedRawGenome,
+  options?: { clientLabel?: string; manualFlipRsIds?: ReadonlySet<string> }
+): Promise<void> {
+  try {
+    const lines: string[] = [];
+    genome.genotypesByRsId.forEach((geno, rsId) => {
+      lines.push(`${rsId}\t${geno}`);
+    });
+    const meta: StoredRawGenomeMeta = {
+      fileName: genome.fileName,
+      fileByteLength: genome.fileByteLength,
+      genomeFingerprint: genome.genomeFingerprint,
+      platform: genome.platform,
+      buildLabel: genome.buildLabel,
+      genomeDateLabel: genome.genomeDateLabel,
+      totalVariantsScanned: genome.totalVariantsScanned,
+      calledVariantsScanned: genome.calledVariantsScanned,
+      clientLabel: options?.clientLabel,
+      manualFlipRsIds: options?.manualFlipRsIds ? Array.from(options.manualFlipRsIds) : [],
+    };
+    await Promise.all([
+      set(IDB_GENOME_META_KEY, meta),
+      set(IDB_GENOME_TSV_KEY, lines.join('\n')),
+    ]);
+  } catch {
+    // Fail gracefully in private browsing / strict storage environments
+  }
+}
+
+export async function restoreActiveGenomeSession(): Promise<RestoredGenomeSession | null> {
+  try {
+    const [meta, tsv] = await Promise.all([
+      get<StoredRawGenomeMeta>(IDB_GENOME_META_KEY),
+      get<string>(IDB_GENOME_TSV_KEY),
+    ]);
+    if (!meta || typeof tsv !== 'string' || !tsv) return null;
+
+    const map = new Map<string, string>();
+    const rows = tsv.split('\n');
+    for (const row of rows) {
+      const tabIdx = row.indexOf('\t');
+      if (tabIdx > 0) {
+        map.set(row.slice(0, tabIdx), row.slice(tabIdx + 1));
+      }
+    }
+    if (map.size === 0) return null;
+
+    return {
+      genome: {
+        fileName: meta.fileName,
+        fileByteLength: meta.fileByteLength,
+        genomeFingerprint: meta.genomeFingerprint,
+        platform: meta.platform,
+        buildLabel: meta.buildLabel,
+        genomeDateLabel: meta.genomeDateLabel,
+        totalVariantsScanned: meta.totalVariantsScanned,
+        calledVariantsScanned: meta.calledVariantsScanned,
+        genotypesByRsId: map,
+      },
+      clientLabel: meta.clientLabel ?? '',
+      manualFlipRsIds: new Set(meta.manualFlipRsIds ?? []),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function clearAllLocalSessionData(reportFingerprint?: string): Promise<void> {
   try {
     const tasks: Promise<void>[] = [
       del(IDB_SESSION_PDF_KEY),
       del(IDB_SESSION_REPORT_KEY),
       del(IDB_SESSION_HANDLE_KEY),
+      del(IDB_GENOME_META_KEY),
+      del(IDB_GENOME_TSV_KEY),
     ];
     if (reportFingerprint) {
       tasks.push(del(`${IDB_STARRED_PREFIX}${reportFingerprint}`));

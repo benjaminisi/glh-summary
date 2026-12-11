@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { ChevronDown, ChevronUp, ExternalLink, FileSearch, Star } from 'lucide-react';
+import { ArrowDown, ChevronDown, ChevronUp, ExternalLink, FileSearch, Star } from 'lucide-react';
 import { ScoredSummaryItem, SnpRow, ZygosityStatus } from '../domain/types';
 
 interface SummaryListProps {
   items: ScoredSummaryItem[];
   starredIds: Set<string>;
   includeUncalledInDenominator: boolean;
+  isLookupMode?: boolean;
   onToggleStar: (id: string) => void;
   onJumpToSection: (item: ScoredSummaryItem) => void;
 }
@@ -19,6 +20,12 @@ const STATUS_SORT_PRIORITY: Record<ZygosityStatus, number> = {
 };
 
 function renderRowStatusBadge(row: SnpRow) {
+  if (row.lookupMeta?.isNonChipMarker) {
+    return <span className="stat-pill stat-uncalled">Non-Chip Marker</span>;
+  }
+  if (row.lookupMeta?.isStudyOnly && row.status === 'WILD') {
+    return <span className="stat-pill stat-study">◇ Study Genotype</span>;
+  }
   switch (row.status) {
     case 'HOMOZYGOUS_RISK':
       return <span className="stat-pill stat-homo">● 2 Risk Alleles (Homozygous)</span>;
@@ -37,6 +44,7 @@ export const SummaryList: React.FC<SummaryListProps> = ({
   items,
   starredIds,
   includeUncalledInDenominator,
+  isLookupMode = false,
   onToggleStar,
   onJumpToSection,
 }) => {
@@ -154,7 +162,11 @@ export const SummaryList: React.FC<SummaryListProps> = ({
                     type="button"
                     className="section-title-btn"
                     onClick={() => onJumpToSection(item)}
-                    title={`Click to view "${item.title}" on page ${item.startPage} of your report`}
+                    title={
+                      isLookupMode
+                        ? `Click to jump to "${item.title}" in your annotated lookup document below`
+                        : `Click to view "${item.title}" on page ${item.startPage} of your report`
+                    }
                   >
                     {item.title}
                   </button>
@@ -201,6 +213,14 @@ export const SummaryList: React.FC<SummaryListProps> = ({
                     <span className="stat-pill stat-wild">
                       Typical: {item.counts.wildCount}
                     </span>
+                    {(item.counts.studyCalledCount ?? 0) > 0 && (
+                      <span
+                        className="stat-pill stat-study"
+                        title='"Not established" study markers where your genotype was found (excluded from risk percentage)'
+                      >
+                        ◇ Study-Only: {item.counts.studyCalledCount}
+                      </span>
+                    )}
                     {item.counts.protectiveCount > 0 && (
                       <span
                         className="stat-pill stat-protective"
@@ -209,18 +229,18 @@ export const SummaryList: React.FC<SummaryListProps> = ({
                         +{item.counts.protectiveCount} Protective
                       </span>
                     )}
-                    {item.counts.uncalledCount > 0 && (
+                    {((item.counts.uncalledCount ?? 0) + (item.counts.studyUncalledCount ?? 0)) > 0 && (
                       <span
                         className="stat-pill stat-uncalled"
                         title="Variants not covered by your genotyping chip"
                       >
-                        {item.counts.uncalledCount} untested (--)
+                        {(item.counts.uncalledCount ?? 0) + (item.counts.studyUncalledCount ?? 0)} untested (--)
                       </span>
                     )}
                   </div>
                 </div>
 
-                {/* 1-Click Actions: Peek SNPs + Jump to PDF Page */}
+                {/* 1-Click Actions: Peek SNPs + Jump to Section */}
                 <div className="card-actions-col">
                   <button
                     type="button"
@@ -230,7 +250,9 @@ export const SummaryList: React.FC<SummaryListProps> = ({
                     style={{ padding: '0.5rem 0.85rem' }}
                   >
                     <span>
-                      {isExpanded ? 'Hide SNPs' : `SNPs (${item.counts.totalListedCount})`}
+                      {isExpanded
+                        ? 'Hide SNPs'
+                        : `SNPs (${item.counts.allRowsTotalCount ?? item.counts.totalListedCount})`}
                     </span>
                     {isExpanded ? (
                       <ChevronUp size={17} aria-hidden="true" />
@@ -244,8 +266,17 @@ export const SummaryList: React.FC<SummaryListProps> = ({
                     className="btn btn-primary"
                     onClick={() => onJumpToSection(item)}
                   >
-                    <FileSearch size={18} aria-hidden="true" />
-                    <span>Report p. {item.startPage} →</span>
+                    {isLookupMode ? (
+                      <>
+                        <span>Jump to Section</span>
+                        <ArrowDown size={18} aria-hidden="true" />
+                      </>
+                    ) : (
+                      <>
+                        <FileSearch size={18} aria-hidden="true" />
+                        <span>Report p. {item.startPage} →</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
@@ -264,8 +295,12 @@ export const SummaryList: React.FC<SummaryListProps> = ({
                     }}
                   >
                     <strong style={{ fontSize: '0.92rem', color: 'var(--text-secondary)' }}>
-                      Variants in {item.title} ({item.counts.calledCount} measured,{' '}
-                      {item.counts.uncalledCount} untested — risk variants listed first)
+                      Variants in {item.title} ({item.counts.calledCount} risk-scored
+                      {(item.counts.studyCalledCount ?? 0) > 0
+                        ? `, ${item.counts.studyCalledCount} study-only`
+                        : ''}
+                      , {(item.counts.uncalledCount ?? 0) + (item.counts.studyUncalledCount ?? 0)}{' '}
+                      untested — risk variants listed first)
                     </strong>
                     {item.externalUrl && (
                       <a
@@ -275,7 +310,7 @@ export const SummaryList: React.FC<SummaryListProps> = ({
                         className="brand-domain"
                         style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
                       >
-                        <span>Read Genetic Lifehacks Article</span>
+                        <span>{isLookupMode ? 'View Heading in Google Doc' : 'Read Genetic Lifehacks Article'}</span>
                         <ExternalLink size={14} aria-hidden="true" />
                       </a>
                     )}
